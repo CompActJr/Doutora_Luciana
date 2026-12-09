@@ -2,22 +2,27 @@ import Link from "next/link";
 import { requireUser } from "@/lib/session";
 import { Icon } from "@/components/ui/icon";
 import { LogoutButton } from "@/components/auth/logout-button";
+import { accountInitials } from "@/components/app/navigation-items";
 
 export default async function MorePage() {
   const user = await requireUser();
-  const initials = user.name.trim().split(/\s+/).filter((part) => !/^dra?\.?$/i.test(part)).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "?";
-  const links = [
-    { href: "/configuracoes/versoes", label: "Versões e histórico", icon: "history" },
-    { href: "/configuracoes/integracoes", label: "Integrações", icon: "plug" },
-    ...(user.role === "admin" ? [{ href: "/configuracoes/usuarios", label: "Usuários e acessos", icon: "users" as const }] : []),
-  ] as const;
-  return <div className="more-page">
-    <div className="page-heading"><div><h1>Mais</h1></div></div>
-    <section className="content-card more-account"><span className="avatar">{initials}</span><div><strong>{user.name}</strong><p className="field-help">{user.role === "admin" ? "Administradora" : "Equipe"}</p></div></section>
-    {user.role === "admin" && <Link className="content-card more-link" href="/agenda"><Icon name="calendar" />Agenda de consultas<Icon name="chevron" /></Link>}
-    <h2 className="more-heading">Configurações</h2>
-    <nav className="content-card more-links" aria-label="Configurações">{links.map(({ href, label, icon }) => <Link key={href} href={href}><Icon name={icon} />{label}<Icon name="chevron" /></Link>)}</nav>
-    <p className="connection-status">WhatsApp desconectado</p>
+  return <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
+    <h1 className="text-3xl font-bold tracking-tight text-navy-900">Mais</h1>
+    <nav className="rounded-card bg-white px-5 shadow-card" aria-label="Mais opções">
+      <Link href="/configuracoes/integracoes" className="flex min-h-16 items-center gap-3 text-sm font-bold text-navy-900">
+        <Icon name="plug" className="size-5" />Integrações<Icon name="chevron" className="ml-auto size-4" />
+      </Link>
+      <Link href="#conta" className="flex min-h-16 items-center gap-3 border-t border-line text-sm font-bold text-navy-900">
+        <Icon name="assistant" className="size-5" />Conta<Icon name="chevron" className="ml-auto size-4" />
+      </Link>
+    </nav>
+    <section id="conta" aria-labelledby="account-title" className="scroll-mt-6 rounded-card bg-white p-5 shadow-card">
+      <h2 id="account-title" className="mb-4 text-sm font-bold text-navy-900">Sua conta</h2>
+      <div className="flex items-center gap-3">
+        <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-full bg-navy-900 text-sm font-extrabold text-gold-500">{accountInitials(user.name)}</span>
+        <div className="min-w-0 text-sm"><p className="font-bold break-words text-ink">{user.name}</p><p className="mt-1 break-words text-ink-soft">{user.email}</p></div>
+      </div>
+    </section>
     <div className="more-logout"><LogoutButton showLabel /></div>
   </div>;
 }

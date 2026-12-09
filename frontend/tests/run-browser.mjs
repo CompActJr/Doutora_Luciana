@@ -1,0 +1,84 @@
+﻿import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { spawn, execFileSync } from "node:child_process";
+import { copyFile, mkdir, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const calendarMode = false;
+const dashboardMode = false;
+
+const require = createRequire(process.env.PLAYWRIGHT_PACKAGE_JSON || import.meta.url);
+let chromium;
+try { ({ chromium } = require("playwright")); }
+catch { throw new Error("Disponibilize Playwright e Chromium para este ensaio. Opcional: PLAYWRIGHT_PACKAGE_JSON e PLAYWRIGHT_EXECUTABLE_PATH. Nenhuma instalação ou build é executada pelo runner."); }
+const { createDatabase } = await import(pathToFileURL(path.join(root, "backend/src/plugins/database.ts")));
+const { createUser } = await import(pathToFileURL(path.join(root, "backend/src/modules/users/service.ts")));
+process.loadEnvFile(path.join(root, ".env"));
+const connection = new URL(process.env.DATABASE_URL);
+assert.ok(["localhost", "127.0.0.1"].includes(connection.hostname)); assert.equal(connection.pathname, "/dra_app");
+const databaseName = `dra_auth_test_ui_${randomUUID().replaceAll("-", "")}`;
+connection.pathname = `/${databaseName}`;
+const env = { ...process.env, NODE_ENV: "test", DATABASE_URL: connection.toString(), BETTER_AUTH_SECRET: randomBytes(32).toString("hex"), APP_ORIGIN: "http://localhost:3100", API_INTERNAL_URL: "http://127.0.0.1:3101", HOST: "127.0.0.1", PORT: "3101", SMTP_HOST: "", SMTP_FROM: "", SMTP_USER: "", SMTP_PASSWORD: "", OPENAI_API_KEY: "", OPENAI_MODEL: "" };
+// Configuração fictícia só no servidor de ensaio, nunca no ambiente de desenvolvimento.
+Object.assign(env, { TEST_CALENDAR_BROWSER: calendarMode || dashboardMode ? "true" : "false", GOOGLE_CALENDAR_CLIENT_ID: calendarMode || dashboardMode ? "fixture-client" : "", GOOGLE_CALENDAR_CLIENT_SECRET: calendarMode || dashboardMode ? "fixture-secret" : "", GOOGLE_CALENDAR_TOKEN_KEY: calendarMode || dashboardMode ? randomBytes(32).toString("hex") : "" });
+const compose = ["compose", "--env-file", ".env", "-f", "compose.yaml", "-f", "compose.dev.yaml"];
+const docker = (args) => execFileSync("docker", [...compose, ...args], { cwd: root, stdio: "pipe", windowsHide: true });
+let database, backend, frontend, browser, page, created = false;
+const checks = [], errors = [], external = [];
+const pass = (text) => { checks.push(text); console.log("CHECK:", text); };
+function server(args, cwd, environment) {
+  const child = spawn(process.execPath, args, { cwd, env: environment, windowsHide: true, stdio: ["ignore", "ignore", "ignore"] });
+  return child;
+}
+async function ready(url) {
+  const until = Date.now() + 120000;
+  while (Date.now() < until) { try { if ((await fetch(url, { signal: AbortSignal.timeout(5000) })).ok) return; } catch {} await new Promise((resolve) => setTimeout(resolve, 500)); }
+  throw new Error(`Servidor de ensaio indisponível: ${url}`);
+}
+// Não reutilizar um servidor de outro trabalho nas portas do ensaio.
+for (const port of [3100, 3101]) {
+  const { createServer } = await import("node:net");
+  await new Promise((resolve, reject) => { const probe = createServer(); probe.once("error", () => reject(new Error(`Porta ${port} ocupada; encerre somente o servidor de ensaio responsável.`))); probe.listen(port, "127.0.0.1", () => probe.close(resolve)); });
+}
+try {
+  docker(["up", "-d", "--no-build", "--wait", "postgres"]);
+  docker(["exec", "-T", "postgres", "createdb", "-U", "postgres", "-O", "dra_app", databaseName]); created = true;
+  execFileSync(process.execPath, [path.join(root, "backend/node_modules/prisma/build/index.js"), "migrate", "deploy"], { cwd: path.join(root, "backend"), env, stdio: "pipe", windowsHide: true });
+  database = createDatabase(env.DATABASE_URL);
+  const password = randomBytes(24).toString("hex");
+  await createUser(database, { name: "Doutora fictícia", email: "browser-admin@example.invalid", password });
+  const template = await database.responseTemplate.create({ data: { title: "Primeira consulta fictícia", category: "Teste", questionExamples: ["Como funciona a primeira consulta?"], answer: "A consulta fictícia começa com uma conversa.", reviewStatus: "reviewed" } });
+  await database.knowledgeEntry.create({ data: { title: "Clínica fictícia", category: "Teste", content: "Dados exclusivamente fictícios.", reviewStatus: "reviewed" } });
+  await database.assistantSettings.create({ data: { id: "clinic", displayName: "Assistente fictícia", introduction: "Olá!", tone: "Acolhedor", boundaries: "Sem diagnósticos", handoffTriggers: ["quero ajuda humana"], handoffMessage: "Procure a equipe fictícia.", schedulingInstructions: "Sem prometer horários." } });
+  backend = server(["--import", "tsx", "tests/fixtures/content-browser-server.ts"], path.join(root, "backend"), env);
+  await copyFile(path.join(root, "frontend/tsconfig.json"), path.join(root, "frontend/tsconfig.browser-test.json"));
+  frontend = server([path.join(root, "frontend/node_modules/next/dist/bin/next"), "dev", "--webpack", "--hostname", "127.0.0.1", "--port", "3100"], path.join(root, "frontend"), { ...env, NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", DRA_BROWSER_TEST: "true", PORT: "3100" });
+  await ready("http://127.0.0.1:3101/api/v1/ready"); await ready("http://localhost:3100/login");
+  browser = await chromium.launch({ ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}), headless: true });
+  const context = await browser.newContext({ viewport: { width: 1536, height: 1050 } });
+  page = await context.newPage();
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (message) => { if (message.type() === "error" && /Encountered two children|hydration|In HTML,|Cannot update a component/i.test(message.text())) errors.push(message.text()); });
+  context.on("request", (request) => { const url = new URL(request.url()); if (["http:", "https:"].includes(url.protocol) && !["localhost", "127.0.0.1"].includes(url.hostname) && !((calendarMode || dashboardMode) && url.hostname === "accounts.google.com")) external.push(url.origin); });
+  async function login(role) { await page.goto("http://localhost:3100/login"); await page.getByLabel("E-mail", { exact: true }).fill(`browser-${role}@example.invalid`); await page.getByLabel("Senha", { exact: true }).fill(password); await page.getByRole("button", { name: "Entrar", exact: true }).click(); await page.waitForURL("**/dashboard"); if (!dashboardMode) await page.goto("http://localhost:3100/respostas"); }
+  const { navigatePanel, runShellChecks } = await import("./shell-browser-checks.mjs");
+  const navigate = (name, pathname) => navigatePanel(page, pathname);
+  await runShellChecks({ page, context, database, root, login, pass });
+  const { runDesignBrowserChecks } = await import("./design-browser-checks.mjs");
+  await runDesignBrowserChecks({ page, database, root, login, navigate, pass });
+  assert.deepEqual(errors, []); assert.deepEqual(external, []);
+  console.log(JSON.stringify({ passed: checks.length, checks, screenshots: "frontend/.next/rebrand-stage2", provider: "fixture local; sem chamadas externas" }, null, 2));
+} catch (error) {
+  if (page) { const dir = path.join(root, "frontend/.next/rebrand-stage2"); await mkdir(dir, { recursive: true }); await page.screenshot({ path: path.join(dir, "failure.png"), fullPage: true }).catch(() => {}); }
+  console.error(error instanceof Error ? error.message : "Falha no ensaio de navegador."); process.exitCode = 1;
+}
+finally {
+  if (browser) await browser.close();
+  for (const child of [frontend, backend]) if (child) { if (process.platform === "win32") { try { execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }); } catch {} } else child.kill("SIGTERM"); }
+  if (database) await database.$disconnect();
+  if (created) docker(["exec", "-T", "postgres", "dropdb", "-U", "postgres", "--force", databaseName]);
+  if (frontend) await rm(path.join(root, "frontend/tsconfig.browser-test.json"), { force: true });
+}
