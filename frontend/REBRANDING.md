@@ -292,3 +292,42 @@ continuam faltando saldo/consumo em reais, regras estruturadas da assistente,
 fonte definida de telefone dos pacientes e notificações. A relação entre
 salvar rascunho e ativar atendimento continua divergindo do handoff; não foi
 alterada por esta entrega.
+
+## Etapa 4 — Login (09/12/2026)
+
+Login refeito com React, Tailwind e as bases Button/Input: cartão branco de
+420px no desktop/tablet, logo oficial, campos de 50px, olho Lucide e botão de
+52px. No celular, fundo marfim sem cartão, logo no topo e ação inferior fixa.
+Em telas com altura até 600px, as ações voltam ao fluxo para permitir rolagem
+sem cobrir campos. Recuperação e redefinição compartilham os controles e
+preservam endpoints, validações, token, cookies e mensagens de erro.
+
+Arquivos: `src/components/auth/auth-form.tsx`,
+`src/components/ui/password-field.tsx`, `tests/auth-browser-checks.mjs`,
+`tests/design-browser-checks.mjs`, `tests/run-browser.mjs` e este relatório.
+Alterações anteriores do workspace foram preservadas, inclusive o destino
+de login `/dashboard`, que permanece como alteração anterior não incluída
+neste commit. Nenhuma alteração em API, contratos, Prisma ou n8n.
+
+Comparação visual: `01-desktop-login.png` e `20-celular-login.png` conferidos
+com as capturas em `.next/rebrand-stage4/login-{1440,834,390,320}.png`.
+O cartão desktop mantém 420×544px e a composição móvel acompanha a referência.
+Diferenças: subtítulo “Acesso exclusivo da Dra. Luciana.” respeita a conta única;
+alvo móvel do link de recuperação tem 44px, deslocando o botão cerca de 7px
+acima do print. Há pequenas diferenças de tipografia, sombra e recorte do
+símbolo decorativo; não se declara igualdade pixel a pixel. Tablet e telas
+baixas usam adaptações responsivas, sem print específico de login no tablet.
+
+Validação: typecheck aprovado; lint dos arquivos alterados sem erros e com
+um aviso preexistente de `location.assign` (fluxo mantido). Lint geral executado:
+12 erros preexistentes de `react-hooks/set-state-in-effect` e 5 avisos;
+o aviso de imagem nativa do formulário foi eliminado com `next/image`.
+Os testes adicionais verificam responsividade, envio por Enter, estado
+pendente, falha de login, recuperação indisponível sem SMTP, ausência de token
+e confirmação de senha. A descrição da confirmação foi separada do rótulo
+com `aria-describedby`, após a primeira execução detectar nome acessível
+incorreto. Ensaio final: **23 verificações aprovadas**, incluindo as 20
+verificações anteriores; sem erros de hidratação nem requisições externas.
+
+Nenhum dado ou endpoint adicional é necessário para esta etapa. Não houve
+build, envio externo nem acesso a credenciais reais.

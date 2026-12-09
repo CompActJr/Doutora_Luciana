@@ -69,6 +69,8 @@ try {
   if (process.argv.includes("--components")) {
     await login("admin");
   } else {
+    const { runAuthChecks } = await import("./auth-browser-checks.mjs");
+    await runAuthChecks({ page, root, pass });
     await runShellChecks({ page, context, database, root, login, pass });
     const { runDesignBrowserChecks } = await import("./design-browser-checks.mjs");
     await runDesignBrowserChecks({ page, database, root, login, navigate, pass });
@@ -76,7 +78,7 @@ try {
   const { runComponentChecks } = await import("./components-browser-checks.mjs");
   await runComponentChecks({ page, root, pass });
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log(JSON.stringify({ passed: checks.length, checks, screenshots: ["frontend/.next/rebrand-stage2", "frontend/.next/rebrand-stage3"], provider: "fixture local; sem chamadas externas" }, null, 2));
+  console.log(JSON.stringify({ passed: checks.length, checks, screenshots: ["frontend/.next/rebrand-stage2", "frontend/.next/rebrand-stage3", "frontend/.next/rebrand-stage4"], provider: "fixture local; sem chamadas externas" }, null, 2));
 } catch (error) {
   if (page) { const dir = path.join(root, "frontend/.next/rebrand-stage2"); await mkdir(dir, { recursive: true }); await page.screenshot({ path: path.join(dir, "failure.png"), fullPage: true }).catch(() => {}); }
   console.error(error instanceof Error ? error.message : "Falha no ensaio de navegador."); process.exitCode = 1;

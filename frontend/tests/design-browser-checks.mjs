@@ -14,7 +14,7 @@ export async function runDesignBrowserChecks({ page, database, root, login, navi
   assert.equal(await page.getByLabel("Senha", { exact: true }).getAttribute("type"), "text");
   await page.getByRole("button", { name: "Ocultar senha", exact: true }).click();
   assert.equal(await page.getByLabel("Senha", { exact: true }).getAttribute("type"), "password");
-  assert.ok((await page.locator(".auth-logo").boundingBox()).y >= 0);
+  assert.ok((await page.getByRole("img", { name: "Dra. Luciana Conceição — Odontologia" }).boundingBox()).y >= 0);
   await page.getByLabel("Senha", { exact: true }).fill(""); await shot("login-mobile");
   await page.setViewportSize({ width: 1440, height: 900 }); await shot("login-desktop");
   for (const route of ["recuperar-senha", "redefinir-senha?token=ficticio"]) {
