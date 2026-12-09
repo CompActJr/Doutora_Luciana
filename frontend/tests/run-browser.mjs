@@ -50,7 +50,7 @@ try {
   database = createDatabase(env.DATABASE_URL);
   const password = randomBytes(24).toString("hex");
   await createUser(database, { name: "Doutora fictícia", email: "browser-admin@example.invalid", password });
-  const template = await database.responseTemplate.create({ data: { title: "Primeira consulta fictícia", category: "Teste", questionExamples: ["Como funciona a primeira consulta?"], answer: "A consulta fictícia começa com uma conversa.", reviewStatus: "reviewed" } });
+  await database.responseTemplate.create({ data: { title: "Primeira consulta fictícia", category: "Teste", questionExamples: ["Como funciona a primeira consulta?"], answer: "A consulta fictícia começa com uma conversa.", reviewStatus: "reviewed" } });
   await database.knowledgeEntry.create({ data: { title: "Clínica fictícia", category: "Teste", content: "Dados exclusivamente fictícios.", reviewStatus: "reviewed" } });
   await database.assistantSettings.create({ data: { id: "clinic", displayName: "Assistente fictícia", introduction: "Olá!", tone: "Acolhedor", boundaries: "Sem diagnósticos", handoffTriggers: ["quero ajuda humana"], handoffMessage: "Procure a equipe fictícia.", schedulingInstructions: "Sem prometer horários." } });
   backend = server(["--import", "tsx", "tests/fixtures/content-browser-server.ts"], path.join(root, "backend"), env);
@@ -66,11 +66,17 @@ try {
   async function login(role) { await page.goto("http://localhost:3100/login"); await page.getByLabel("E-mail", { exact: true }).fill(`browser-${role}@example.invalid`); await page.getByLabel("Senha", { exact: true }).fill(password); await page.getByRole("button", { name: "Entrar", exact: true }).click(); await page.waitForURL("**/dashboard"); if (!dashboardMode) await page.goto("http://localhost:3100/respostas"); }
   const { navigatePanel, runShellChecks } = await import("./shell-browser-checks.mjs");
   const navigate = (name, pathname) => navigatePanel(page, pathname);
-  await runShellChecks({ page, context, database, root, login, pass });
-  const { runDesignBrowserChecks } = await import("./design-browser-checks.mjs");
-  await runDesignBrowserChecks({ page, database, root, login, navigate, pass });
+  if (process.argv.includes("--components")) {
+    await login("admin");
+  } else {
+    await runShellChecks({ page, context, database, root, login, pass });
+    const { runDesignBrowserChecks } = await import("./design-browser-checks.mjs");
+    await runDesignBrowserChecks({ page, database, root, login, navigate, pass });
+  }
+  const { runComponentChecks } = await import("./components-browser-checks.mjs");
+  await runComponentChecks({ page, root, pass });
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log(JSON.stringify({ passed: checks.length, checks, screenshots: "frontend/.next/rebrand-stage2", provider: "fixture local; sem chamadas externas" }, null, 2));
+  console.log(JSON.stringify({ passed: checks.length, checks, screenshots: ["frontend/.next/rebrand-stage2", "frontend/.next/rebrand-stage3"], provider: "fixture local; sem chamadas externas" }, null, 2));
 } catch (error) {
   if (page) { const dir = path.join(root, "frontend/.next/rebrand-stage2"); await mkdir(dir, { recursive: true }); await page.screenshot({ path: path.join(dir, "failure.png"), fullPage: true }).catch(() => {}); }
   console.error(error instanceof Error ? error.message : "Falha no ensaio de navegador."); process.exitCode = 1;

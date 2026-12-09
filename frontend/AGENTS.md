@@ -29,14 +29,24 @@ Alterar somente o frontend. Preservar alterações anteriores do usuário.
 - **Dados ausentes:** mostrar estados vazios; nunca copiar pacientes, valores, saldo ou conexões fictícias dos prints para a aplicação.
 - **Validação:** lint, typecheck, testes de navegador existentes e comparação visual ao fim de cada etapa. Sem builds, exclusão de volumes ou alterações no comando Webpack do Compose.
 
-Na etapa 1, os tokens shadcn ficam preparados; inicialização da biblioteca e seus
-componentes pertencem à etapa 3. Instalar dependências requer manter o lockfile único
-do monorepo; não criar lockfile no frontend nem executar o inicializador sobre os
-tokens sem revisar o diff.
+shadcn inicializado na etapa 3 (Radix, preset nova), com componentes adaptados
+em `src/components/ui/` e bases do painel em `src/components/app/`. Reutilizar
+essas bases nas próximas telas. Preservar Manrope e os tokens; não reaplicar o
+tema padrão do inicializador. Dependências têm versões exatas no pacote frontend
+e no lockfile único da raiz; não criar outro lockfile.
+
+Os componentes de agenda recebem datas locais, status e horário atual de quem
+os utiliza; não inferem telefone, paciente ou estado de consulta. `AdjustPanel`
+é controlado por propriedades e callbacks e bloqueia salvamento por padrão.
+Não habilitar regras persistentes sem o contrato necessário nem afirmar ativação
+de conteúdo por uma mudança visual.
 
 Os testes atuais da navegação ficam em `frontend/tests/`; executar
 `corepack pnpm --filter @dra/frontend test`. O runner usa os provedores fictícios
 existentes, banco temporário e portas 3100/3101, com `next dev --webpack`.
 Os runners históricos da raiz ainda refletem sidebar/Versões; não reintroduzir
-essas interfaces para satisfazer expectativas antigas. O pacote não possui lint
-configurado; registrar essa limitação até configurar a ferramenta.
+essas interfaces para satisfazer expectativas antigas. O lint está configurado
+na etapa 3: `corepack pnpm --filter @dra/frontend run lint`. As pendências
+preexistentes encontradas estão registradas em `REBRANDING.md`; não desabilitar
+regras para ocultá-las. O catálogo `/design-system-test` exige sessão e só existe
+com `DRA_BROWSER_TEST=true` e origem de ensaio em 3100; não liberar em produção.

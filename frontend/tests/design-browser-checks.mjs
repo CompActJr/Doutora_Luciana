@@ -25,6 +25,7 @@ export async function runDesignBrowserChecks({ page, database, root, login, navi
 
   await page.setViewportSize({ width: 1440, height: 900 }); await login("admin");
   await page.getByRole("button", { name: /Primeira consulta fictícia/ }).click();
+  await page.getByRole("heading", { name: "Primeira consulta fictícia", exact: true }).waitFor();
   await page.getByLabel("Resposta-base", { exact: true }).waitFor();
   await shot("responses-desktop");
   assert.equal(await page.locator(".response-preview").isVisible(), false);

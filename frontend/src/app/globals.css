@@ -6,6 +6,7 @@
  * A fonte vem de next/font (ver tokens/fonts.ts), que expõe --font-manrope.
  */
 @import "tailwindcss";
+@import "tw-animate-css";
 
 /* ---------- Paleta da marca (valores fixos) ---------- */
 @theme {

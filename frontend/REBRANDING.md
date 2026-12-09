@@ -149,3 +149,146 @@ O sino mostra “Notificações indisponíveis no momento.” e não exibe conta
 ou ponto de aviso. As demais dependências da API registradas na etapa 1 continuam.
 Remover a interface de Versões não transforma o salvamento de rascunhos em
 ativação: essa divergência funcional permanece explicitada para Atendimento.
+
+# Rebranding — etapa 3
+
+Implementado em 09/12/2026. Referência: componentes da seção 5 do handoff e
+`00-guia-de-estilo.png`. Configuração solicitada: GPT-6 Astra, esforço HIGH.
+
+## Implementação e arquivos
+
+- `components.json`: shadcn inicializado com Radix/preset nova pelo CLI 4.24.1.
+  O CSS e o layout foram conferidos após o inicializador: Manrope e os tokens
+  anteriores foram preservados. Base técnica: [instalação oficial do shadcn](https://ui.shadcn.com/docs/installation/next).
+- `src/components/ui/`: Button, Badge, Card, Input, Textarea, NativeSelect,
+  Toggle, ToggleGroup e Sheet gerados pelo registro oficial e adaptados.
+  Botão principal marinho com altura mínima de 44px e formato de pílula;
+  variantes secondary/ghost/highlight/outline e tamanho icon. Campos de 48px,
+  cantos de 14px, fundo marfim; cartões brancos de 22px e sem borda.
+  O select nativo mantém teclado e seletor do sistema operacional no celular.
+- `src/components/app/`: Segmented, StatusBadge, AppCard, Field,
+  IntegrationLogo, ConnectionCard, AppointmentItem, WhatsAppLink,
+  MonthCalendar, DayTimeline, WeekGrid, ChatBubble, ChatComposer,
+  PhoneFrame, AdjustPanel e AdjustSheet.
+- `bottom-nav.tsx` e `header-actions.tsx`: navegação passa a usar lucide;
+  sino reutiliza Button. `top-nav.tsx`: imagens locais pelo componente Image,
+  com dimensões explícitas e sem serviço externo de otimização.
+- `src/lib/utils.ts`: utilitário `cn` usado pelas bases shadcn.
+- `src/app/globals.css`: somente importação de `tw-animate-css` nesta etapa.
+  Os estilos anteriores não relacionados permanecem preservados.
+- `package.json` e `eslint.config.mjs`: dependências exatas e lint configurado
+  com regras Next/React/TypeScript. O CLI shadcn foi usado para geração, mas
+  não permanece como dependência da aplicação.
+- `tests/fixtures/component-gallery.tsx`, `tests/components-browser-checks.mjs`,
+  `tests/run-browser.mjs` e `tests/shell-browser-checks.mjs`: catálogo e ensaios
+  dos componentes, integrados aos testes do frontend.
+- `tests/design-browser-checks.mjs`: aguarda o título da resposta carregada
+  antes de abrir sua prévia, eliminando a disputa com a resposta assíncrona
+  da API no teste desktop.
+- `src/app/(painel)/design-system-test/page.tsx`: entrada do catálogo, protegida
+  por sessão e pela combinação `DRA_BROWSER_TEST=true` + origem local 3100.
+  Fora do ensaio, chama `notFound`. Sem link na navegação do produto.
+- `AGENTS.md` e este relatório: instruções e evidências.
+- `pnpm-lock.yaml` da raiz: única exceção de arquivo fora de `frontend/`,
+  necessária às dependências do workspace. Preservadas as resoluções anteriores
+  do backend, os outros manifests e o lockfile único. Nenhum código de backend,
+  Prisma, contratos ou n8n foi alterado nesta etapa.
+
+## Contratos dos componentes
+
+Os componentes são bases visuais controladas, sem chamadas à API ou persistência
+embutida. A ligação com cada tela pertence às etapas seguintes.
+
+- `Segmented` recebe valor/opções/callback; mantém uma seleção e usa navegação
+  por teclado do Radix. O trilho escuro é uma variante explícita.
+- `Field` associa rótulo, descrição e erro ao controle filho. Selos aceitam
+  status explícito; ausência de status não vira confirmação automática.
+- `WhatsAppLink` só renderiza com número internacional válido, sem inferir país
+  ou DDD. Nome longo quebra linha e o item reserva espaço para o alvo de 44px.
+- `MonthCalendar` recebe mês, seleção, hoje, semana e contagens. Usa segunda
+  como início da semana; setas/Home/End movimentam o foco entre dias e meses.
+  Datas são calculadas em UTC para evitar deslocamento pelo fuso do navegador.
+- `DayTimeline`/`WeekGrid` recebem datas locais, minutos, eventos e o horário
+  atual explicitamente. Não derivam status do evento nem inventam procedimento
+  ou telefone. Eventos simultâneos dividem colunas. Grade semanal estreita tem
+  rolagem interna; não expande a página inteira.
+- `ChatComposer` trata envio por formulário/Enter, composição de caracteres,
+  mensagem vazia e processamento. `ChatBubble` permite seleção por botão,
+  com indicação acessível e anel visual.
+- `AdjustPanel` bloqueia salvamento por padrão. Exige callback e disponibilidade
+  explícitos; “Sempre” fica indisponível sem suporte a regras. Não declara
+  “já em uso no atendimento”. `AdjustSheet` contém foco, restaura-o ao fechar
+  e bloqueia fechamento enquanto o salvamento informado está em andamento.
+
+## Validação e comparação
+
+As capturas do catálogo ficam em `frontend/.next/rebrand-stage3/`, ignoradas
+pelo Git: `components-1440/834/390/320.png`, `base-1440/834/390/320.png`,
+`selected-bubble.png` e `sheet-390.png`. A captura completa usa somente fixtures
+identificadas, em uma rota exclusiva de ensaio.
+
+Resultados finais:
+
+- `corepack pnpm --filter @dra/frontend run typecheck`: aprovado.
+- `corepack pnpm --filter @dra/frontend test`: **20 verificações aprovadas**,
+  sendo 14 de regressão e 6 dos componentes. Incluem teclado, mudança de mês/ano,
+  sobreposição de consultas, nome longo, ausência de telefone, envio por Enter,
+  foco do Sheet e bloqueio de salvamento sem capacidade fornecida.
+- Lint de `src/components/app`, `src/components/ui`, `src/lib/utils.ts`,
+  `tests`, rota do catálogo e configuração ESLint: **zero erros e avisos**,
+  com `--max-warnings 0`.
+- `corepack pnpm --filter @dra/frontend run lint`: **reprovado**, com 12 erros
+  e 6 avisos em código preexistente. Todos os erros são da regra
+  `react-hooks/set-state-in-effect`; as regras não foram relaxadas.
+- `corepack pnpm install --frozen-lockfile --ignore-scripts`: aprovado;
+  importer do backend conferido como idêntico ao anterior.
+
+| Arquivo em `src/components/` | Erros preexistentes de lint |
+|---|---:|
+| `assistant/assistant-workspace.tsx` | 2 |
+| `calendar/calendar-workspace.tsx` | 2 |
+| `calendar/connection-panel.tsx` | 1 |
+| `content/integrations-workspace.tsx` | 1 |
+| `content/versions-workspace.tsx` | 1 |
+| `dashboard/dashboard-calendar.tsx` | 1 |
+| `dashboard/dashboard-workspace.tsx` | 1 |
+| `knowledge/knowledge-workspace.tsx` | 1 |
+| `responses/response-workspace.tsx` | 1 |
+| `simulator/simulator-workspace.tsx` | 1 |
+
+Os seis avisos estão em `postcss.config.mjs`, `auth/auth-form.tsx` (dois),
+`auth/logout-button.tsx`, `dashboard/dashboard-calendar.tsx` e
+`simulator/simulator-workspace.tsx`: exportação anônima, imagem nativa ou
+navegação por `location.assign`. O JSON detalhado está em
+`.next/rebrand-stage3/lint-final.json`. O Next também emite aviso de dimensões
+das imagens responsivas da marca no ambiente de desenvolvimento; não houve
+erro de hidratação nem overflow nas larguras verificadas.
+
+Ensaios executados com banco temporário e dados fictícios; nenhuma chamada
+externa, build ou remoção de volume. Os serviços próprios do ensaio foram
+encerrados e seu banco temporário removido ao terminar.
+
+Comparados botões, segmentados, selos, item de consulta e bolhas com o guia de
+estilo; calendário/conexões/conversa com `02-desktop-inicio.png` e
+`10-tablet-inicio.png`; grade com `05-desktop-agenda.png`; painel inferior com
+`25-celular-simulador-ajuste.png`.
+
+Diferenças deliberadas: controles móveis têm alvo mínimo de 44px, maior que
+alguns chips do print; calendário em larguras muito pequenas rola internamente
+para preservar esse alvo. Blocos da agenda têm altura mínima de 50px para
+legibilidade e interação, em vez dos 42px da versão compacta do mockup.
+O catálogo apresenta estados adicionais de erro/desabilitado. O painel de
+ajuste mostra indisponibilidade de regras/salvamento quando não há capacidade
+fornecida; não replica o sucesso fictício do print. A altura do Sheet acompanha
+esse conteúdo, com limite de 90dvh e rolagem.
+
+As telas completas ainda serão montadas nas etapas 4–9. Esta etapa valida as
+bases reutilizáveis e não declara igualdade visual dessas telas.
+
+## Pendências funcionais preservadas
+
+Nenhuma API nova é necessária para criar estas bases. Para integrá-las às telas,
+continuam faltando saldo/consumo em reais, regras estruturadas da assistente,
+fonte definida de telefone dos pacientes e notificações. A relação entre
+salvar rascunho e ativar atendimento continua divergindo do handoff; não foi
+alterada por esta entrega.

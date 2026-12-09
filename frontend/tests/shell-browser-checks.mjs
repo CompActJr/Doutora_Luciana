@@ -24,7 +24,7 @@ export async function navigatePanel(page, pathname) {
   await page.waitForURL(`**${pathname}`);
 }
 
-export async function runShellChecks({ page, context, database, root, login, pass }) {
+export async function runShellChecks({ page, database, root, login, pass }) {
   const directory = path.join(root, "frontend/.next/rebrand-stage2");
   await mkdir(directory, { recursive: true });
   await page.goto("http://localhost:3100/configuracoes/versoes");
