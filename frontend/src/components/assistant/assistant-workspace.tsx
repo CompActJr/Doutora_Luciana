@@ -83,7 +83,7 @@ export function AssistantWorkspace() {
     <div className="draft-banner"><Icon name="lock" className="size-4 shrink-0" /><p>Salvar não ativa IA nem publica alterações no WhatsApp.</p></div>
     {error && <div className="feedback feedback-error" role="alert"><p>{error}</p><button className="button-secondary mt-3" disabled={busy} onClick={reopen}>{conflict ? "Reabrir versão atual" : "Tentar carregar novamente"}</button></div>}
     {notice && <p className="feedback" role="status">{notice}</p>}
-    {busy && !loaded && <p role="status" className="mb-5 text-sm text-muted">Carregando configuração…</p>}
+    {busy && !loaded && <p role="status" className="mb-5 text-sm text-muted-foreground">Carregando configuração…</p>}
     <div className="assistant-workspace">
       <form id="assistant-form" onSubmit={save} noValidate aria-busy={busy}><fieldset disabled={busy || !loaded} className="assistant-sections assistant-timeline">
         {steps.map((item, index) => <section className={`assistant-step ${step === index ? "is-open" : ""}`} data-step={index} key={item.title}>

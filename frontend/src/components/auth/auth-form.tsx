@@ -42,7 +42,7 @@ export function AuthForm({ mode, token }: { mode: Mode; token?: string }) {
 
   return <main className="auth-shell">
     <section className="auth-card" aria-labelledby="auth-title">
-      <img className="auth-logo" src="/images/logos/dra_luciana_logo_vt_cl.png" width="172" height="80" alt="Dra. Luciana Conceição — Odontologia" />
+      <img className="auth-logo" src="/brand/logo-vertical-colorida.png" width="172" height="80" alt="Dra. Luciana Conceição — Odontologia" />
       <h1 id="auth-title">{title}</h1>
       {mode === "login" && <p className="auth-intro">Acesso restrito à equipe da clínica.</p>}
       {mode === "reset" && !token ? <p role="alert" className="auth-message">Link inválido ou expirado. Solicite uma nova recuperação de senha.</p> : !done &&
