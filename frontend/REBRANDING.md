@@ -600,3 +600,78 @@ Seis arquivos somente no frontend. Alterações anteriores do workspace
 preservadas; os testes validam esse workspace, sem ensaio de checkout limpo do
 commit isolado. Sem build, alteração de credenciais, remoção de volumes ou
 mudança em backend/Prisma/contratos/n8n. Castilho permanece parado.
+
+## Etapa 9 — revisão do celular — 14/12/2026
+
+Modelo/esforço solicitado para esta rodada: GPT-6.1 Sol / MEDIUM, conforme a
+preferência posterior do usuário. Revisão em 390 × 844, com verificações
+adicionais de 320, 767 e 834 px e viewport de 390 × 500.
+
+Implementado:
+- A rota do Simulador recebe cabeçalho marinho, marca, retorno ao Início,
+  recomeço e segmentado Conversar/Ajustar respostas. Tipo de simulação,
+  conteúdo e histórico ficam em Opções e histórico; a demonstração continua
+  identificada como sem IA, sem consumo fictício de créditos.
+- O ajuste no celular usa Sheet inferior Radix/shadcn com overlay, foco
+  contido, rolagem e fechamento por Escape/botão. Cancelar o descarte mantém
+  o texto. A resposta citada, atalhos, orientação e Sempre/Só esta ficam no
+  painel. Sempre preserva o cadastro persistente de regras; Só esta mantém
+  a proposta por IA e revisão antes de alterar o rascunho existente.
+- Conversas longas rolam no histórico; o compositor permanece acessível
+  acima da navegação inferior, inclusive na viewport reduzida. Opções e
+  histórico têm rolagem própria. A implementação desktop existente foi
+  preservada, assim como o simulador integrado ao Início.
+- Editor em tela cheia conferido: navegação global oculta, Salvar fixo,
+  retorno à lista e confirmação de alterações não salvas. Login, Início,
+  Agenda, Respostas, Conhecimento, Assistente, Integrações e Mais revisados.
+
+Arquivos desta etapa (oito, somente frontend):
+- `src/lib/use-mobile.ts` — assinatura de media query com snapshot de servidor.
+- `src/components/simulator/simulator-workspace.tsx` — apresentação móvel.
+- `src/components/simulator/behavior-adjustment.tsx` — Sheet e escopo.
+- `src/components/assistant/behavior-rule-editor.tsx` — posição do escopo e
+  descrição compacta, sem mudança no contrato de persistência.
+- `tests/mobile-rebrand-checks.mjs` — quatro verificações agrupadas e capturas.
+- `tests/design-browser-checks.mjs` — rótulos e histórico do novo simulador.
+- `tests/run-browser.mjs` — integração da revisão e opção `--mobile`.
+- `REBRANDING.md` — este registro.
+
+Comparação visual com os prints 20–25 de `docs/design/screens/`: capturas em
+`.next/rebrand-stage9/`, inspecionadas visualmente. Login mantém estrutura e
+posições próximas, com texto de acesso exclusivo da doutora. Início mantém
+dupla de conexões, cartão marinho, agenda e atalho dourado. Atendimento mantém
+lista, filtros, editor com voltar e barra inferior. Simulador tem cabeçalho,
+bolhas e Sheet com o escopo abaixo da orientação.
+
+Diferenças preservadas conscientemente:
+- Saldo/consumo, telefone e status clínico continuam sem os dados necessários
+  na API atual; não foram copiados números, pacientes ou conexões dos prints.
+- Editor mantém categoria editável, revisão, variações e ações existentes;
+  por isso tem mais campos e rolagem que o print 24. O salvamento continua
+  identificado como rascunho, sem declarar ativação no WhatsApp.
+- Simulador tem acesso explícito às opções/histórico, atalhos de 44 px e
+  avisos sobre novos testes/WhatsApp. O Sheet fica mais alto que o print 25,
+  conforme o texto citado. Não há horários inventados nas mensagens, pois
+  esse dado não é fornecido por mensagem no contrato atual.
+- Assistente, Integrações e Mais não têm print móvel próprio; foram
+  conferidos com os mesmos tokens e navegação, sem overflow global.
+
+Validação:
+- Typecheck aprovado; lint dos sete arquivos de código/testes desta etapa
+  aprovado. Lint geral mantém um erro preexistente em Versões e três avisos.
+- Suíte geral: 42 verificações aprovadas, incluindo as quatro novas. O ensaio
+  móvel isolado também passou antes do refinamento final. Seletores antigos
+  foram atualizados para os novos controles e rótulos exatos.
+- Agenda: oito verificações adicionais aprovadas, incluindo OAuth interceptado,
+  CRUD, conflitos e responsividade. Captura conectada de 390 px em
+  `.next/rebrand-stage7/agenda-390.png` regenerada e comparada ao print 22:
+  calendário/lista mantidos, com datas e eventos do ensaio, sem status clínico
+  ou telefone fictício na aplicação. Total final: 50 verificações aprovadas.
+- Regras verificadas no banco temporário; histórico reaberto, texto preservado
+  ao cancelar descarte, Sheet testado por teclado, conversa longa com rolagem
+  interna e compositor conferido na viewport reduzida.
+
+Os testes usam o workspace atual, com alterações anteriores preservadas; não
+comprovam checkout limpo do commit nem conexão externa. Nenhuma chamada paga
+OpenAI, envio WhatsApp, build ou remoção de volumes. Credenciais e os pacotes
+backend, Prisma, contratos e n8n não foram alterados nesta etapa.

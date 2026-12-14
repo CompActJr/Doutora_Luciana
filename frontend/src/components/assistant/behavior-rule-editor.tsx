@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AssistantBehaviorRule, BehaviorRuleCreateInput, BehaviorRuleResponse } from "@dra/contracts";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useUnsavedChanges } from "@/lib/unsaved-changes";
@@ -8,9 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/app/field";
 
-export function BehaviorRuleEditor({ rule, source, onSaved, onDirtyChange, compact = false }: {
+export function BehaviorRuleEditor({ rule, source, onSaved, onDirtyChange, compact = false, scopeControl }: {
   rule?: AssistantBehaviorRule; source?: BehaviorRuleCreateInput["source"];
-  onSaved?: (rule: AssistantBehaviorRule) => void; onDirtyChange?: (dirty: boolean) => void; compact?: boolean;
+  onSaved?: (rule: AssistantBehaviorRule) => void; onDirtyChange?: (dirty: boolean) => void; compact?: boolean; scopeControl?: ReactNode;
 }) {
   const [text, setText] = useState(rule?.text ?? "");
   const [busy, setBusy] = useState(false);
@@ -40,7 +40,8 @@ export function BehaviorRuleEditor({ rule, source, onSaved, onDirtyChange, compa
   }
   return <form aria-label={rule ? "Editar regra de comportamento" : "Nova regra de comportamento"} aria-busy={busy} className={compact ? "grid gap-3 md:max-xl:grid-cols-[minmax(0,1fr)_auto] md:max-xl:[&>p]:col-span-2 md:max-xl:[&>button]:col-start-2 md:max-xl:[&>button]:row-start-2 md:max-xl:[&>button]:self-center" : "grid gap-4"} onSubmit={event => { event.preventDefault(); void save(); }}>
     {compact && <div className="flex flex-wrap gap-1.5 md:max-xl:col-span-2">{[["Mais curta", "Responda de forma mais curta, preservando as informações necessárias."], ["Mais acolhedora", "Use um tom acolhedor e respeitoso nas respostas."], ["Não informar valores", "Não informe preços. Explique que o orçamento é definido na avaliação."], ["Oferecer horário", "Encaminhe o agendamento pelo canal aprovado. Não prometa horários sem consultar disponibilidade."]].map(([label, instruction]) => <Button key={label} variant="outline" size="sm" disabled={busy || saved} onClick={() => setText(instruction)}>{label}</Button>)}</div>}
-    <Field label={compact ? "O que deve mudar?" : "Regra de comportamento"} description="Escreva a orientação completa. Até 1.000 caracteres; não precisa gerar com IA.">{props => <Textarea {...props} rows={compact ? 2 : 4} value={text} minLength={3} maxLength={1000} required disabled={busy || saved} onChange={e => setText(e.target.value)} placeholder="Ex.: Não informar preços. Explique que o orçamento é definido na avaliação." />}</Field>
+    <Field label={compact ? "O que deve mudar?" : "Regra de comportamento"} description={compact ? "Até 1.000 caracteres. Sem geração por IA." : "Escreva a orientação completa. Até 1.000 caracteres; não precisa gerar com IA."}>{props => <Textarea {...props} rows={compact ? 2 : 4} value={text} minLength={3} maxLength={1000} required disabled={busy || saved} onChange={e => setText(e.target.value)} placeholder="Ex.: Não informar preços. Explique que o orçamento é definido na avaliação." />}</Field>
+    {scopeControl}
     <p className="text-xs text-ink-soft">{compact ? "Vale para novos testes com IA e rascunhos atuais. Não altera conversas existentes nem WhatsApp." : "A regra orienta novas conversas com IA usando os rascunhos atuais. A demonstração sem IA não interpreta regras. Conversas existentes e atendimento no WhatsApp permanecem inalterados."}</p>
     {error && <p role="alert" className="text-sm text-danger-700">{error}</p>}
     {saved && <p role="status" className="text-sm text-success-700">Regra salva. Inicie outra conversa com IA e os rascunhos atuais para testar.</p>}

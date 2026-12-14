@@ -70,7 +70,7 @@ try {
     await login("admin");
     const { runCalendarRebrandChecks } = await import("./calendar-rebrand-checks.mjs");
     await runCalendarRebrandChecks({ page, context, database, root, pass });
-  } else if (process.argv.includes("--integrations")) {
+  } else if (process.argv.includes("--integrations") || process.argv.includes("--mobile")) {
     await login("admin");
   } else {
     if (process.argv.includes("--components") || process.argv.includes("--rules") || process.argv.includes("--dashboard") || process.argv.includes("--attendance")) {
@@ -97,12 +97,17 @@ try {
       await runAttendanceRebrandChecks({ page, database, root, pass });
     }
   }
-  if (!calendarMode && !["--rules", "--components", "--dashboard", "--attendance"].some(flag => process.argv.includes(flag))) {
+  if (!calendarMode && !["--rules", "--components", "--dashboard", "--attendance", "--mobile"].some(flag => process.argv.includes(flag))) {
     const { runIntegrationsRebrandChecks } = await import("./integrations-rebrand-checks.mjs");
     await runIntegrationsRebrandChecks({ page, root, pass });
   }
+  if (!calendarMode && !["--rules", "--components", "--dashboard", "--attendance", "--integrations"].some(flag => process.argv.includes(flag))) {
+    const { runMobileRebrandChecks } = await import("./mobile-rebrand-checks.mjs");
+    await runMobileRebrandChecks({ page, database, root, pass });
+  }
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log(JSON.stringify({ passed: checks.length, checks, screenshots: calendarMode ? ["frontend/.next/rebrand-stage7"] : process.argv.includes("--integrations") ? ["frontend/.next/rebrand-stage8"] : ["frontend/.next/rebrand-stage2", "frontend/.next/rebrand-stage3", "frontend/.next/rebrand-stage4", "frontend/.next/rebrand-stage5", "frontend/.next/rebrand-stage6", "frontend/.next/rebrand-stage8"], provider: "fixture local; sem chamadas externas" }, null, 2));
+  const screenshotStages = calendarMode ? [7] : process.argv.includes("--integrations") ? [8] : process.argv.includes("--mobile") ? [9] : [2, 3, 4, 5, 6, 8, 9];
+  console.log(JSON.stringify({ passed: checks.length, checks, screenshots: screenshotStages.map(stage => `frontend/.next/rebrand-stage${stage}`), provider: "fixture local; sem chamadas externas" }, null, 2));
 } catch (error) {
   if (page) { const dir = path.join(root, "frontend/.next/rebrand-stage2"); await mkdir(dir, { recursive: true }); await page.screenshot({ path: path.join(dir, "failure.png"), fullPage: true }).catch(() => {}); }
   console.error(error instanceof Error ? error.stack : "Falha no ensaio de navegador."); process.exitCode = 1;

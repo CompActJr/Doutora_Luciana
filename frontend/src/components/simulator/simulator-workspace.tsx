@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { MoreHorizontal, Plus } from "lucide-react";
+import { ArrowLeft, MoreHorizontal, Plus, RotateCw } from "lucide-react";
+import { useMobile } from "@/lib/use-mobile";
 import { AppCard } from "@/components/app/app-card";
 import { Segmented } from "@/components/app/segmented";
 import { ChatBubble } from "@/components/app/chat-bubble";
@@ -19,6 +20,8 @@ import { BehaviorAdjustment } from "./behavior-adjustment";
 const fetchSimulatorData = () => Promise.all([apiRequest<AiStatusResponse>("/ai/status"), apiRequest<ContentVersionsResponse>("/content/versions"), apiRequest<SimulationsResponse>("/simulations")]);
 
 export function SimulatorWorkspace({ embedded = false }: { embedded?: boolean }) {
+  const mobile = useMobile();
+  const mobilePage = mobile && !embedded;
   const [adjusting, setAdjusting] = useState<number | null>(null);
   const [chatMode, setChatMode] = useState<"chat" | "adjust">("chat");
   const [adjustmentDirty, setAdjustmentDirty] = useState(false);
@@ -32,7 +35,7 @@ export function SimulatorWorkspace({ embedded = false }: { embedded?: boolean })
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
-  const [showControls, setShowControls] = useState(!embedded);
+  const [showControls, setShowControls] = useState(false);
   const pending = useRef<{ text: string; id: string } | null>(null);
   const messageField = useRef<HTMLTextAreaElement>(null);
   useUnsavedChanges(Boolean(text.trim()) || busy && Boolean(conversation), () => setText(""));
@@ -79,11 +82,20 @@ export function SimulatorWorkspace({ embedded = false }: { embedded?: boolean })
     catch (e) { setError(e instanceof Error ? e.message : "Não foi possível carregar versões."); }
     finally { setBusy(false); }
   }
-  if (embedded) return <AppCard className="block overflow-hidden p-0" aria-busy={busy}>
-    <header className="flex flex-wrap items-center justify-between gap-3 p-5">
+  if (embedded || mobile) return <AppCard className={mobilePage ? "-mx-[18px] -mt-4 flex h-[calc(100dvh-104px)] flex-col gap-0 overflow-hidden rounded-none bg-chat p-0 shadow-none [&>header]:shrink-0 [&>section]:max-h-[40dvh] [&>section]:shrink-0 [&>section]:overflow-y-auto" : "block overflow-hidden p-0"} aria-busy={busy}>
+    {mobile && !embedded ? <header className="bg-navy-900 px-3 pt-3 pb-3 text-white">
+      <div className="mb-3 flex items-center gap-2">
+        <Button asChild variant="ghost" size="icon" className="shrink-0 text-white hover:bg-white/10 hover:text-white focus-visible:outline-white!"><Link href="/dashboard" aria-label="Voltar ao início"><ArrowLeft /></Link></Button>
+        <Image src="/brand/simbolo-colorido.png" width={38} height={38} alt="" className="size-[38px] shrink-0 rounded-full bg-white p-2 object-contain" />
+        <div className="min-w-0 flex-1"><h1 className="text-sm font-extrabold text-white">Clínica Dra. Luciana</h1><p className="text-[10px] text-white/80">{(conversation?.mode ?? mode) === "openai" ? "Simulação · usa créditos da IA" : "Simulação · demonstrativa, sem IA"}</p></div>
+        <Button variant="ghost" size="icon" className="shrink-0 text-white hover:bg-white/10 hover:text-white focus-visible:outline-white!" aria-label="Nova conversa" disabled={busy || !status} onClick={() => void create()}><RotateCw /></Button>
+      </div>
+      <Segmented dark className="w-full" label="Modo do simulador" value={chatMode} onValueChange={value => { if (confirmDiscard(adjustmentDirty)) { setChatMode(value); setAdjusting(null); } }} options={[{ value: "chat", label: "Conversar" }, { value: "adjust", label: "Ajustar respostas" }]} />
+      <Button variant="ghost" className="mt-1 w-full text-xs text-white hover:bg-white/10 hover:text-white focus-visible:outline-white!" aria-label="Opções e histórico do simulador" aria-expanded={showControls} aria-controls="embedded-simulator-options" onClick={() => setShowControls(value => !value)}><MoreHorizontal />Opções e histórico</Button>
+    </header> : <header className="flex flex-wrap items-center justify-between gap-3 p-5">
       <div className="flex items-center gap-3"><Image src="/brand/simbolo-colorido.png" width={32} height={38} alt="" className="h-9 w-8 object-contain" /><div><h2 className="text-base font-bold">Simulador de conversa</h2><p className="mt-1 text-xs text-ink-soft">{(conversation?.mode ?? mode) === "openai" ? "Converse como um paciente. Usa créditos da IA." : "Demonstração sem IA. Não consome créditos."}</p></div></div>
       <div className="flex items-center gap-2"><Segmented label="Modo do simulador" value={chatMode} onValueChange={value => { if (confirmDiscard(adjustmentDirty)) { setChatMode(value); setAdjusting(null); } }} options={[{ value: "chat", label: "Conversar" }, { value: "adjust", label: "Ajustar respostas" }]} /><Button variant="secondary" size="icon" aria-label="Nova conversa" disabled={busy || !status} onClick={() => void create()}><Plus /></Button><Button variant="ghost" size="icon" aria-label="Opções e histórico do simulador" aria-expanded={showControls} aria-controls="embedded-simulator-options" onClick={() => setShowControls(value => !value)}><MoreHorizontal /></Button></div>
-    </header>
+    </header>}
     {showControls && <section id="embedded-simulator-options" aria-label="Opções do simulador" className="grid gap-4 border-t border-line p-5">
       <label className="grid gap-2 text-sm font-bold">Tipo de simulação<select className="field" value={mode} disabled={busy} onChange={e => setMode(e.target.value as "demo" | "openai")}><option value="demo">Demonstrativa · sem IA</option><option value="openai" disabled={!status?.available}>IA real · OpenAI</option></select></label>
       <label className="grid gap-2 text-sm font-bold">Conteúdo para testar<select className="field" value={version} disabled={busy} onChange={e => setVersion(e.target.value)}><option value="">Rascunhos atuais</option>{versions?.items.map(item => <option key={item.id} value={item.id}>Versão {item.number}</option>)}</select></label>
@@ -93,10 +105,10 @@ export function SimulatorWorkspace({ embedded = false }: { embedded?: boolean })
       <details><summary className="cursor-pointer text-sm font-bold">Seus testes ({list.length})</summary><ul className="mt-3 grid max-h-48 gap-2 overflow-auto">{list.map(item => <li key={item.id} className="flex items-center justify-between gap-2 rounded-field bg-ivory p-2"><button className="min-h-11 min-w-0 text-left text-sm break-words" disabled={busy} onClick={() => void open(item.id)}>{item.messages.find(message => message.role === "user")?.content.slice(0, 60) || "Conversa sem mensagens"}<span className="block text-xs text-ink-soft">{item.mode === "demo" ? "Sem IA" : "IA real"}</span></button><Button variant="ghost" size="sm" disabled={busy} onClick={() => void remove(item.id)}>Excluir teste</Button></li>)}</ul></details>
     </section>}
     {error && <div role="alert" className="px-5 pb-4 text-sm text-danger-700"><p>{error}</p><Button variant="ghost" disabled={busy} onClick={() => { setBusy(true); load().then(() => setError("")).catch((e: Error) => setError(e.message)).finally(() => setBusy(false)); }}>Atualizar dados</Button>{conflict && conversation && <Button variant="secondary" disabled={busy} onClick={() => void open(conversation.id)}>Reabrir conversa atual</Button>}</div>}
-    <div className={adjusting !== null && conversation ? "grid min-w-0 grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px]" : "min-w-0"}>
-      <div className={adjusting !== null ? "col-start-1 row-start-1 flex min-h-[650px] min-w-0 flex-col bg-chat" : "flex min-w-0 flex-col bg-chat"}>
+    <div className={mobilePage ? "flex min-h-0 min-w-0 flex-1 flex-col" : adjusting !== null && conversation ? "grid min-w-0 grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px]" : "min-w-0"}>
+      <div className={mobilePage ? "flex min-h-0 min-w-0 flex-1 flex-col bg-chat" : adjusting !== null ? "col-start-1 row-start-1 flex min-h-[650px] min-w-0 flex-col bg-chat" : "flex min-w-0 flex-col bg-chat"}>
         {chatMode === "adjust" && <p className="bg-gold-50 px-5 py-3 text-xs font-semibold text-gold-700">Modo ajuste: toque em uma resposta da assistente para corrigi-la.</p>}
-        <div role="log" aria-label="Mensagens da simulação" aria-live="polite" className="min-h-[420px] flex-1 space-y-3 overflow-auto p-4 xl:min-h-[500px]">
+        <div role="log" aria-label="Mensagens da simulação" aria-live="polite" className={mobilePage ? "min-h-0 flex-1 space-y-3 overflow-auto p-4" : "min-h-[420px] flex-1 space-y-3 overflow-auto p-4 xl:min-h-[500px]"}>
           {conversation ? <><p className="text-center text-[10px] text-ink-soft">{conversation.versionId ? "Versão salva" : "Cópia dos rascunhos ao iniciar"} · Somente teste</p>{conversation.messages.length ? conversation.messages.map((message, index) => <div key={index}><ChatBubble role={message.role === "user" ? "patient" : "assistant"} selected={adjusting === index} onSelect={message.role === "assistant" && chatMode === "adjust" && !busy ? () => { if (confirmDiscard(adjustmentDirty)) setAdjusting(index); } : undefined}>{message.content}</ChatBubble>{Boolean(message.sources?.length) && <details className="mt-1 text-[10px] text-ink-soft"><summary>Conteúdos fornecidos como contexto</summary>{message.sources?.map(source => <p key={source.id}>{source.title}</p>)}</details>}</div>) : <p className="py-12 text-center text-sm text-ink-soft">Escreva uma pergunta fictícia para começar.</p>}</> : <div className="flex min-h-[360px] flex-col items-center justify-center gap-4 text-center"><p className="max-w-sm text-sm text-ink-soft">Inicie uma conversa de teste com o conteúdo salvo no painel.</p><Button disabled={busy || !status} onClick={() => void create()}>Iniciar conversa</Button><Button variant="ghost" onClick={() => setShowControls(true)}>Escolher modo e conteúdo</Button></div>}
         </div>
         <div className={adjusting !== null ? "max-xl:hidden" : undefined}><ChatComposer value={text} onValueChange={setText} onSend={() => void send()} busy={busy} disabled={!conversation || conflict || conversation.messages.length >= 40} /></div>

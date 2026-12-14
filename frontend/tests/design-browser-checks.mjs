@@ -103,12 +103,12 @@ export async function runDesignBrowserChecks({ page, database, root, login, navi
 
   await navigate("Simulador", "/simulador");
   await page.getByRole("button", { name: "Iniciar conversa", exact: true }).click();
-  await page.getByLabel("Mensagem de teste").fill("Como funciona a primeira consulta?");
-  await page.getByRole("button", { name: "Testar resposta", exact: true }).click();
+  await page.getByLabel("Mensagem de teste", { exact: true }).fill("Como funciona a primeira consulta?");
+  await page.getByRole("button", { name: "Enviar mensagem", exact: true }).click();
   await page.getByRole("log").getByText("Texto fictício ainda não salvo.", { exact: true }).waitFor();
   await shot("simulator-mobile");
-  await page.getByRole("button", { name: "Conversas", exact: true }).click();
-  await page.getByRole("heading", { name: "Seus testes", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Opções e histórico do simulador", exact: true }).click();
+  await page.getByText(/^Seus testes \(/).click();
   await page.getByRole("button", { name: /Como funciona a primeira consulta/ }).click();
   await page.getByRole("log").waitFor();
   await page.setViewportSize({ width: 1440, height: 900 }); await shot("simulator-desktop");
