@@ -32,6 +32,9 @@ export async function runAttendanceRebrandChecks({ page, database, root, pass })
   const stored = await database.responseTemplate.findUniqueOrThrow({ where: { id: item.id } });
   assert.equal(stored.title, title); assert.equal(stored.questionExamples.length, 2);
   assert.equal(stored.reviewStatus, "reviewed");
+  // A seleção de um item distante rola a lista. A captura deve mostrar também
+  // a busca e os filtros, sem alterar a seleção ou os dados do ensaio.
+  await page.getByRole("region", { name: "Seus modelos", exact: true }).evaluate(element => { element.scrollTop = 0; });
   await page.screenshot({ path: path.join(directory, "respostas-1440.png"), fullPage: true });
   await test.getByRole("button", { name: "Testar sem IA" }).click();
   await test.getByLabel("Mensagem de teste", { exact: true }).fill("Como funciona a avaliação fictícia?");

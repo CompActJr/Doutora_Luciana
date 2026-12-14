@@ -675,3 +675,127 @@ Os testes usam o workspace atual, com alterações anteriores preservadas; não
 comprovam checkout limpo do commit nem conexão externa. Nenhuma chamada paga
 OpenAI, envio WhatsApp, build ou remoção de volumes. Credenciais e os pacotes
 backend, Prisma, contratos e n8n não foram alterados nesta etapa.
+
+## Etapa 10 — testes e comparação final — 14/12/2026
+
+Modelo/esforço solicitado: GPT-6 Astra / HIGH, confirmado pelo usuário.
+Esta etapa consolida a validação das etapas 1–9; não ativa serviços externos.
+
+Arquivos desta etapa (cinco, somente frontend):
+- `tests/final-rebrand-checks.mjs`: passagem adicional por seis áreas em
+  834 px, verificando conteúdo carregado, região principal, navegação superior,
+  Manrope, carregamento das imagens, atributo alt e ausência de overflow global.
+  O alt vazio continua permitido para imagens decorativas.
+- `tests/attendance-rebrand-checks.mjs`: reposiciona a rolagem da lista antes
+  da captura desktop, para incluir busca e filtros na evidência.
+- `tests/run-browser.mjs`: executa a revisão final na suíte completa e grava
+  resultados datados dos ensaios geral/Agenda; invalida o resultado anterior
+  ao iniciar cada ensaio correspondente.
+- `tests/rebrand-visual-report.mjs`: reúne os 13 pares referência/implementação
+  em HTML independente, com imagens incorporadas, e gera manifesto JSON com
+  dimensões, datas e SHA-256. Recusa capturas anteriores ao início da suíte
+  aprovada correspondente e larguras divergentes. Não altera os prints.
+- `REBRANDING.md`: comparação, reprodução e dependências abaixo.
+
+### Reprodução e artefatos
+
+Executar na raiz, com Docker/PostgreSQL e Playwright/Chromium disponíveis:
+
+```powershell
+corepack pnpm --filter @dra/frontend run lint
+corepack pnpm --filter @dra/frontend run typecheck
+# Se Playwright não estiver resolvível, definir PLAYWRIGHT_PACKAGE_JSON
+# apontando para seu package.json já instalado, conforme as etapas anteriores.
+corepack pnpm --filter @dra/frontend test
+corepack pnpm --filter @dra/frontend test -- --calendar
+node frontend/tests/rebrand-visual-report.mjs
+```
+
+Relatório local: `frontend/.next/rebrand-stage10/comparison.html`.
+Manifesto e resultados: `comparison.json`, `general-results.json` e
+`calendar-results.json` no mesmo diretório. As seis capturas extras do tablet
+também ficam ali. Os artefatos são ignorados pelo Git e podem ser regenerados;
+o relatório HTML funciona sem servidor e sem buscar imagens na internet.
+
+### Comparação visual
+
+Comparação manual, sem alegação de igualdade de pixels. Os dados dos ensaios
+são deliberadamente diferentes dos exemplos de pacientes/valores dos prints.
+As capturas de página inteira podem ser mais altas; barras fixas aparecem na
+posição da viewport inicial, não no fim de toda a imagem.
+
+| Referência | Resultado e diferença observada |
+|---|---|
+| 01 / 20 — Login | Cartão desktop, marca, campos e ação móvel mantêm a composição. Texto informa acesso exclusivo da doutora. Pequenas diferenças no símbolo de fundo e posições verticais. |
+| 02 — Início desktop | Duas colunas, conexões, calendário, conversa e ajuste presentes. Consumo indisponível; agenda usa eventos isolados de ensaio. Ajuste contém escopo, histórico e avisos funcionais; sem horários inventados nas bolhas. |
+| 10 — Início tablet | Três conexões, calendário/compromissos lado a lado e simulador abaixo. Botão Atualizar e controles extras aumentam alturas. Ajuste inferior contém ações/avisos adicionais. |
+| 21 — Início celular | Dupla de conexões, cartão marinho e atalho dourado preservados. Estado de agenda indisponível ocupa o lugar da lista de pacientes. |
+| 03 — Respostas desktop | Lista, editor e telefone de teste nas três colunas. Revisão, variações e ações existentes deixam o editor mais alto; teste exige conteúdo salvo. |
+| 23 — Atendimento celular | Lista, busca, chips, botão de criação e navegação inferior. Aba ativa marinha segue o texto do handoff, embora o print use branco; Mais filtros permanece. Quantidade de itens varia com o ensaio. |
+| 24 — Editor celular | Tela cheia, retorno, acesso ao teste e Salvar fixo. Categoria editável, revisão e variações exigem rolagem. Rodapé diz rascunho no painel, sem prometer atendimento ativo. |
+| 04 — Assistente | Cinco etapas, estilos, tamanho, orientações, regras e prévia. Regras permitem editar/desativar e ampliam o formulário; prévia mostra textos salvos, sem diálogo clínico inventado. |
+| 05 / 22 — Agenda | Grade desktop e calendário/lista móvel preservados. Domingo e eventos de dia inteiro são mantidos para não ocultar compromissos. Eventos neutros, sem telefone/status clínico; filtros indisponíveis e horário de consulta dos dados, sem falsa sincronização. Calendário móvel mais alto por alvos de toque. |
+| 06 — Integrações | Três cartões com logos oficiais, ChatGPT marinho e ação dourada. Sem gráfico/saldo fictício; Configurada não implica acesso verificado. WhatsApp permanece desconectado/em preparação. |
+| 25 — Ajuste móvel | Cabeçalho marinho, bolhas, overlay e Sheet inferior. Opções/histórico, alvos de toque e avisos tornam o cabeçalho e o Sheet mais altos. Sempre/Só esta preservam os fluxos implementados. |
+
+O guia de estilo 00 é coberto pelos testes dos componentes (tokens, campos,
+cartões e botões); não corresponde a uma rota de produto. Conhecimento,
+Integrações/Mais no celular e demais telas do tablet não têm prints próprios;
+recebem verificações de navegação, layout e componentes compartilhados.
+
+### Dependências que continuam fora do rebranding
+
+- Dados financeiros: endpoint autenticado com consumo agregado/diário e
+  saldo disponível quando suportado, além de política de conversão para R$.
+  `/ai/status` fornece configuração/modelo, não esses valores.
+- Agenda: telefone E.164 validado, nome/procedimento estruturados e status
+  clínico de confirmação/conclusão. Os eventos atuais não autorizam inferi-los.
+- WhatsApp: número, estado real da automação e última resposta enviada;
+  conexão e atendimento ainda não são comprovados pelos ensaios locais.
+- Salvar = ativo: a API mantém rascunhos e versão ativa separada. O rebranding
+  não altera esse contrato nem ativa automaticamente a versão ou o WhatsApp.
+- Teste do formulário: a conversa usa cópia salva, sem contrato para contexto
+  transitório do formulário nem garantia de limitar a resposta ao item aberto.
+  A prévia acompanha o texto local, mas não é uma resposta gerada por IA.
+- Regras persistentes já foram implementadas na exceção autorizada da etapa 5;
+  não são mais uma dependência de cadastro. Valem para novos testes com
+  rascunhos e respeitam a versão ativa na leitura de automação.
+
+### Fechamento e evidências — 14/12/2026
+
+A retomada encontrou a execução da sessão anterior concluída e os dois
+resultados gravados. Não foi necessário repetir os ensaios Playwright:
+nenhum arquivo de `frontend/src`, `frontend/tests`, `backend/src`,
+`backend/tests/fixtures` ou `packages/contracts/src` tinha modificação posterior
+ao encerramento dos testes.
+
+- Suíte geral: **43 verificações aprovadas**, de 14h43min40s a 14h47min11s.
+- Agenda com provedor fictício: **8 verificações aprovadas**, de 14h47min15s
+  a 14h48min34s. Total: **51 verificações**, sem erros de página registrados
+  nem requisições externas inesperadas. Horários de São Paulo (UTC−3).
+- Retomada: `corepack pnpm --filter @dra/frontend run typecheck` aprovado.
+- Retomada: ESLint dos quatro arquivos de testes desta etapa aprovado, sem
+  avisos (`attendance-rebrand-checks.mjs`, `final-rebrand-checks.mjs`,
+  `rebrand-visual-report.mjs` e `run-browser.mjs`).
+- Lint geral reexecutado: permanece **não aprovado**, com o erro preexistente
+  `react-hooks/set-state-in-effect` em `versions-workspace.tsx:24` e três
+  avisos em `postcss.config.mjs`, `auth-form.tsx` e `logout-button.tsx`.
+  Esses arquivos não foram alterados nesta etapa.
+- Relatório HTML e manifesto regenerados; os **13 pares** foram revistos
+  visualmente. Todas as capturas têm a largura da referência e foram gravadas
+  entre o início e o fim da suíte correspondente. Contagens e listas de
+  resultados conferidas; hashes SHA-256 recalculados pelo gerador.
+
+Etapa 10 concluída com as diferenças visuais e dependências acima registradas.
+O commit contém somente os cinco arquivos desta etapa; alterações anteriores
+do workspace permanecem fora dele. Os artefatos locais ficam em `.next/`,
+fora do versionamento, e podem ser regenerados pelos comandos documentados.
+
+### Limites da validação
+
+Os testes usam o workspace atual, incluindo alterações anteriores preservadas;
+não comprovam checkout limpo de cada commit, implantação ou conexão externa.
+As verificações de acessibilidade cobrem teclado, foco, rótulos e alvos nos
+fluxos testados, sem constituir auditoria WCAG completa. Sem build, chamada
+OpenAI paga, envio WhatsApp, alteração de credenciais ou remoção de volumes.
+Castilho deve permanecer parado.

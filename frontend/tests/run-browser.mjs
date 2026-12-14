@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
-import { copyFile, mkdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const calendarMode = process.argv.includes("--calendar");
+const fullSuite = !process.argv.some(argument => ["--calendar", "--rules", "--components", "--dashboard", "--attendance", "--integrations", "--mobile"].includes(argument));
+const startedAt = new Date().toISOString();
 const dashboardMode = false;
 
 const require = createRequire(process.env.PLAYWRIGHT_PACKAGE_JSON || import.meta.url);
@@ -44,6 +46,7 @@ for (const port of [3100, 3101]) {
   await new Promise((resolve, reject) => { const probe = createServer(); probe.once("error", () => reject(new Error(`Porta ${port} ocupada; encerre somente o servidor de ensaio responsável.`))); probe.listen(port, "127.0.0.1", () => probe.close(resolve)); });
 }
 try {
+  if (fullSuite || calendarMode) await rm(path.join(root, "frontend/.next/rebrand-stage10", calendarMode ? "calendar-results.json" : "general-results.json"), { force: true });
   docker(["up", "-d", "--no-build", "--wait", "postgres"]);
   docker(["exec", "-T", "postgres", "createdb", "-U", "postgres", "-O", "dra_app", databaseName]); created = true;
   execFileSync(process.execPath, [path.join(root, "backend/node_modules/prisma/build/index.js"), "migrate", "deploy"], { cwd: path.join(root, "backend"), env, stdio: "pipe", windowsHide: true });
@@ -105,8 +108,17 @@ try {
     const { runMobileRebrandChecks } = await import("./mobile-rebrand-checks.mjs");
     await runMobileRebrandChecks({ page, database, root, pass });
   }
+  if (fullSuite) {
+    const { runFinalRebrandChecks } = await import("./final-rebrand-checks.mjs");
+    await runFinalRebrandChecks({ page, root, pass });
+  }
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  const screenshotStages = calendarMode ? [7] : process.argv.includes("--integrations") ? [8] : process.argv.includes("--mobile") ? [9] : [2, 3, 4, 5, 6, 8, 9];
+  if (fullSuite || calendarMode) {
+    const directory = path.join(root, "frontend/.next/rebrand-stage10");
+    await mkdir(directory, { recursive: true });
+    await writeFile(path.join(directory, calendarMode ? "calendar-results.json" : "general-results.json"), JSON.stringify({ startedAt, completedAt: new Date().toISOString(), passed: checks.length, checks, errors, external }, null, 2));
+  }
+  const screenshotStages = calendarMode ? [7] : process.argv.includes("--integrations") ? [8] : process.argv.includes("--mobile") ? [9] : [2, 3, 4, 5, 6, 8, 9, 10];
   console.log(JSON.stringify({ passed: checks.length, checks, screenshots: screenshotStages.map(stage => `frontend/.next/rebrand-stage${stage}`), provider: "fixture local; sem chamadas externas" }, null, 2));
 } catch (error) {
   if (page) { const dir = path.join(root, "frontend/.next/rebrand-stage2"); await mkdir(dir, { recursive: true }); await page.screenshot({ path: path.join(dir, "failure.png"), fullPage: true }).catch(() => {}); }
