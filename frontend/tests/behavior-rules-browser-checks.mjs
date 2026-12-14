@@ -39,7 +39,7 @@ export async function runBehaviorRuleChecks({ page, database, root, pass }) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const createBox = await rules.getByRole("button", { name: "Nova regra", exact: true }).boundingBox();
-  const stickyBox = await page.locator(".assistant-step-actions").boundingBox();
+  const stickyBox = await page.locator(".assistant-save-actions").boundingBox();
   assert.ok(createBox.y + createBox.height <= stickyBox.y, "Nova regra deve ficar acima da barra fixa ao rolar até o fim");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await rules.screenshot({ path: path.join(directory, "assistant-rules-mobile.png") });

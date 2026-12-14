@@ -6,6 +6,8 @@ export async function navigatePanel(page, pathname) {
   const mobile = page.viewportSize().width < 768;
   const nav = page.getByRole("navigation", { name: mobile ? "Navegação do celular" : "Navegação principal", exact: true });
   if (["/respostas", "/conhecimento", "/assistente"].includes(pathname)) {
+    const attendance = page.locator('nav[aria-label="Áreas de atendimento"]');
+    if (await attendance.count() && !await attendance.isVisible()) await page.getByRole("button", { name: /Voltar aos modelos|Voltar às informações/ }).click();
     if (!await page.getByRole("navigation", { name: "Áreas de atendimento" }).count()) {
       await nav.getByRole("link", { name: "Atendimento", exact: true }).click();
       await page.waitForURL("**/respostas");

@@ -392,3 +392,72 @@ automação e ajustes ainda não commitadas; não representam ensaio de checkout
 limpo do commit isolado. Nenhum workflow n8n foi modificado nesta etapa.
 Docker foi iniciado para os ensaios; a pedido do usuário, os 11 containers da
 Castilho foram parados, sem remover dados/volumes. Sem build ou chamada paga.
+
+## Etapa 6 — Atendimento (14/12/2026)
+
+Respostas e Conhecimento usam lista/editor compartilhados em React e Tailwind,
+abas internas junto ao título Atendimento, busca, filtros Todas/Exemplos/Suas,
+selos e aviso de exemplos. As páginas da API são percorridas para o filtro por
+origem incluir todo o resultado da busca; filtros de categoria, revisão e
+atividade continuam em Mais filtros. O prefixo `[EXEMPLO]` é preservado no dado
+legado e removido apenas da apresentação/edição, com selo próprio.
+
+Perguntas são chips editáveis, com inclusão/remoção e limite de 20. Salvar,
+descartar, duplicar, desativar/reativar, variações, revisão e proteção contra
+sobrescrita permanecem nos endpoints existentes. No celular, o editor ocupa a
+tela, oculta a navegação global e oferece voltar e Salvar fixo embaixo.
+
+O painel lateral oferece prévia instantânea do formulário e conversas reais da
+API de simulação. Iniciar teste com IA é uma ação explícita, condicionada à
+disponibilidade; o modo demonstrativo continua sem IA. Conversas usam uma cópia
+de todos os rascunhos salvos, com revisão, limite e idempotência das mensagens.
+Alterações locais exigem salvar antes de iniciar outro teste. No celular,
+o teste abre sobre o editor. Não há chamada paga nos ensaios.
+
+Assistente tem cinco etapas horizontais, quatro estilos, segmentado de tamanho,
+contador, prévia dos textos e regras persistentes com edição/atividade. Estilo
+e tamanho são serializados como orientações no campo `tone` existente, junto
+ao texto livre, respeitando os 2.000 caracteres. Conteúdo legado é preservado;
+opções não escolhidas ficam sem seleção. Salvar e continuar persiste a
+configuração completa e avança somente após sucesso; a validação abre a etapa
+com campo obrigatório inválido.
+
+Arquivos principais: `src/components/content/{attendance-editor,attendance-parts,
+content-test-panel}.tsx`, workspaces de Respostas, Conhecimento e Assistente,
+`assistant/behavior-rules.tsx`, `app/{app-shell,attendance-nav}.tsx` e testes em
+`tests/{attendance-rebrand-checks,design-browser-checks,behavior-rules-browser-checks,
+shell-browser-checks,run-browser}.mjs`.
+
+Dependências funcionais ainda ausentes:
+- Salvar e colocar o conteúdo em uso são operações diferentes na API atual.
+  A interface usa “rascunho no painel”, sem declarar uso no atendimento.
+- A API não aceita conteúdo transitório do formulário no simulador. Seria
+  necessário um contrato de simulação com sobreposição do item não salvo para
+  testar exatamente esse formulário com IA. O teste atual informa que usa todos
+  os rascunhos salvos; a prévia do texto local funciona sem IA.
+- Não há timestamp por mensagem. Nenhum horário é inventado nas conversas.
+
+Capturas em `.next/rebrand-stage6/`, comparadas aos prints 03, 04, 23 e 24.
+Dados, quantidades e mensagens são fixtures isoladas, diferentes do mockup.
+Campos de categoria/revisão e ações existentes continuam acessíveis. Avisos,
+estados vazios e controles adicionais aumentam algumas alturas; os testes
+exibem seu modo e escopo reais. A prévia da Assistente mostra os textos atuais,
+sem fabricar uma resposta no tom escolhido. A revisão móvel geral segue na
+etapa 9. Somente o frontend foi alterado nesta etapa.
+
+Validação final:
+- Typecheck aprovado; lint dos arquivos alterados sem erros ou avisos.
+- Lint geral executado: 5 erros preexistentes e 3 avisos em áreas legadas,
+  contra 9 erros e 3 avisos ao final da etapa 5. Sem desabilitar regras.
+- Suíte completa do frontend: 34 verificações aprovadas, incluindo as quatro
+  novas verificações de Atendimento. Sem erro de hidratação ou requisição
+  externa; banco temporário e provedor IA fictício, removidos ao terminar.
+- Capturas revisadas de Respostas, Conhecimento e Assistente no desktop,
+  lista/editor em 390px e responsividade em 834/320px. A lista longa tem rolagem
+  própria; as capturas preservam o item selecionado após percorrer 22 exemplos.
+  Há diferenças de espaçamento e altura, além dos dados e estados descritos.
+
+As alterações anteriores do workspace foram preservadas. A validação foi
+executada nesse workspace, com suas bases funcionais anteriores, sem ensaio de
+checkout limpo do commit isolado. Nenhuma alteração fora de `frontend/`, build,
+ativação de integração ou remoção de volumes nesta etapa.
