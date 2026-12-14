@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
 import { copyFile, mkdir, rm } from "node:fs/promises";
@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const calendarMode = false;
+const calendarMode = process.argv.includes("--calendar");
 const dashboardMode = false;
 
 const require = createRequire(process.env.PLAYWRIGHT_PACKAGE_JSON || import.meta.url);
@@ -66,34 +66,40 @@ try {
   async function login(role) { await page.goto("http://localhost:3100/login"); await page.getByLabel("E-mail", { exact: true }).fill(`browser-${role}@example.invalid`); await page.getByLabel("Senha", { exact: true }).fill(password); await page.getByRole("button", { name: "Entrar", exact: true }).click(); await page.waitForURL("**/dashboard"); if (!dashboardMode) await page.goto("http://localhost:3100/respostas"); }
   const { navigatePanel, runShellChecks } = await import("./shell-browser-checks.mjs");
   const navigate = (name, pathname) => navigatePanel(page, pathname);
-  if (process.argv.includes("--components") || process.argv.includes("--rules") || process.argv.includes("--dashboard") || process.argv.includes("--attendance")) {
+  if (calendarMode) {
     await login("admin");
+    const { runCalendarRebrandChecks } = await import("./calendar-rebrand-checks.mjs");
+    await runCalendarRebrandChecks({ page, context, database, root, pass });
   } else {
-    const { runAuthChecks } = await import("./auth-browser-checks.mjs");
-    await runAuthChecks({ page, root, pass });
-    await runShellChecks({ page, context, database, root, login, pass });
-    const { runDesignBrowserChecks } = await import("./design-browser-checks.mjs");
-    await runDesignBrowserChecks({ page, database, root, login, navigate, pass });
-  }
-  const { runComponentChecks } = await import("./components-browser-checks.mjs");
-  if (!process.argv.includes("--components") && !process.argv.includes("--dashboard") && !process.argv.includes("--attendance")) {
-    const { runBehaviorRuleChecks } = await import("./behavior-rules-browser-checks.mjs");
-    await runBehaviorRuleChecks({ page, database, root, pass });
-  }
-  if (!process.argv.includes("--rules") && !process.argv.includes("--dashboard") && !process.argv.includes("--attendance")) await runComponentChecks({ page, root, pass });
-  if (!process.argv.includes("--rules") && !process.argv.includes("--components") && !process.argv.includes("--attendance")) {
-    const { runDashboardRebrandChecks } = await import("./dashboard-rebrand-checks.mjs");
-    await runDashboardRebrandChecks({ page, database, root, pass });
-  }
-  if (!process.argv.includes("--rules") && !process.argv.includes("--components") && !process.argv.includes("--dashboard")) {
-    const { runAttendanceRebrandChecks } = await import("./attendance-rebrand-checks.mjs");
-    await runAttendanceRebrandChecks({ page, database, root, pass });
+    if (process.argv.includes("--components") || process.argv.includes("--rules") || process.argv.includes("--dashboard") || process.argv.includes("--attendance")) {
+      await login("admin");
+    } else {
+      const { runAuthChecks } = await import("./auth-browser-checks.mjs");
+      await runAuthChecks({ page, root, pass });
+      await runShellChecks({ page, context, database, root, login, pass });
+      const { runDesignBrowserChecks } = await import("./design-browser-checks.mjs");
+      await runDesignBrowserChecks({ page, database, root, login, navigate, pass });
+    }
+    const { runComponentChecks } = await import("./components-browser-checks.mjs");
+    if (!process.argv.includes("--components") && !process.argv.includes("--dashboard") && !process.argv.includes("--attendance")) {
+      const { runBehaviorRuleChecks } = await import("./behavior-rules-browser-checks.mjs");
+      await runBehaviorRuleChecks({ page, database, root, pass });
+    }
+    if (!process.argv.includes("--rules") && !process.argv.includes("--dashboard") && !process.argv.includes("--attendance")) await runComponentChecks({ page, root, pass });
+    if (!process.argv.includes("--rules") && !process.argv.includes("--components") && !process.argv.includes("--attendance")) {
+      const { runDashboardRebrandChecks } = await import("./dashboard-rebrand-checks.mjs");
+      await runDashboardRebrandChecks({ page, database, root, pass });
+    }
+    if (!process.argv.includes("--rules") && !process.argv.includes("--components") && !process.argv.includes("--dashboard")) {
+      const { runAttendanceRebrandChecks } = await import("./attendance-rebrand-checks.mjs");
+      await runAttendanceRebrandChecks({ page, database, root, pass });
+    }
   }
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log(JSON.stringify({ passed: checks.length, checks, screenshots: ["frontend/.next/rebrand-stage2", "frontend/.next/rebrand-stage3", "frontend/.next/rebrand-stage4"], provider: "fixture local; sem chamadas externas" }, null, 2));
+  console.log(JSON.stringify({ passed: checks.length, checks, screenshots: calendarMode ? ["frontend/.next/rebrand-stage7"] : ["frontend/.next/rebrand-stage2", "frontend/.next/rebrand-stage3", "frontend/.next/rebrand-stage4", "frontend/.next/rebrand-stage5", "frontend/.next/rebrand-stage6"], provider: "fixture local; sem chamadas externas" }, null, 2));
 } catch (error) {
   if (page) { const dir = path.join(root, "frontend/.next/rebrand-stage2"); await mkdir(dir, { recursive: true }); await page.screenshot({ path: path.join(dir, "failure.png"), fullPage: true }).catch(() => {}); }
-  console.error(error instanceof Error ? error.message : "Falha no ensaio de navegador."); process.exitCode = 1;
+  console.error(error instanceof Error ? error.stack : "Falha no ensaio de navegador."); process.exitCode = 1;
 }
 finally {
   if (browser) await browser.close();

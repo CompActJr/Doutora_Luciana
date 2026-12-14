@@ -461,3 +461,73 @@ As alterações anteriores do workspace foram preservadas. A validação foi
 executada nesse workspace, com suas bases funcionais anteriores, sem ensaio de
 checkout limpo do commit isolado. Nenhuma alteração fora de `frontend/`, build,
 ativação de integração ou remoção de volumes nesta etapa.
+
+## Etapa 7 — Agenda (14/12/2026)
+
+Agenda adaptada aos prints 05 (desktop) e 22 (celular), com os tokens e a
+Manrope existentes. Desktop: cabeçalho com período/quantidade, navegação,
+segmentado Dia/Semana/Mês, mini calendário, filtros indisponíveis identificados
+e cartão oficial do Google Agenda. Tablet organiza o calendário e os controles
+em duas colunas, acima da grade. Celular mostra calendário e compromissos do dia
+selecionado. As opções secundárias ficam recolhidas em “Opções da agenda”.
+
+A grade reutiliza `DayTimeline`, com 56px por hora e blocos de 12px de raio.
+Eventos sobrepostos dividem colunas. O intervalo padrão 8h–18h se amplia quando
+necessário; domingo, eventos de dia inteiro e eventos que atravessam dias não
+são descartados. Hoje e o horário atual usam dourado, no fuso da agenda. O
+calendário consulta a união do mês e do período visível, dentro do limite de
+42 dias da API, para mostrar os pontos de compromissos do mês corretamente.
+
+O editor usa `Sheet`, com foco e teclado, confirmação de descarte, bloqueio
+durante requisições e preservação do formulário em erro/conflito. OAuth com
+PKCE, escolha de agenda, criação idempotente, reagendamento, etag, cancelamento
+confirmado e leitura de eventos especiais continuam usando a API existente.
+Sem configuração, a conexão mostra indisponibilidade, sem ação de autorização.
+O cartão informa o horário real da consulta à API; não promete sincronização
+contínua. A autorização usada nos testes é interceptada, sem acessar o Google.
+
+Arquivos alterados nesta etapa:
+- `src/components/calendar/calendar-workspace.tsx`, `connection-panel.tsx` e
+  o novo `agenda-views.tsx`.
+- `src/components/app/day-timeline.tsx` e `month-calendar.tsx`: opções para a
+  Agenda, mantendo o comportamento padrão das outras telas.
+- `src/components/responses/response-workspace.tsx` e
+  `src/components/knowledge/knowledge-workspace.tsx`: restauração do seletor de
+  revisão, que havia desaparecido na etapa 6; o teste verifica persistência.
+- `tests/calendar-rebrand-checks.mjs` (novo), `tests/run-browser.mjs`,
+  `tests/attendance-rebrand-checks.mjs` e este relatório.
+
+Dados/contratos ainda ausentes:
+- Telefone estruturado do paciente para WhatsApp; os links são omitidos.
+- Nome do paciente, procedimento e status clínico separados do título do evento.
+  Não interpretar `editable`, evento passado ou confirmação técnica do Google
+  como consulta confirmada/aguardando/concluída. Filtros e contagens de status
+  ficam desabilitados com “—”; todos os eventos permanecem visíveis.
+- Estado de sincronização contínua; `fetchedAt` comprova somente uma consulta.
+
+Diferenças em relação aos prints: dados e datas fictícios do ensaio são outros;
+eventos têm superfície neutra, sem status ou WhatsApp inventados. A semana tem
+sete dias para preservar compromissos de domingo. Eventos de dia inteiro usam
+uma faixa adicional. Avisos de indisponibilidade e alvos de toque de 44px
+aumentam a altura de alguns blocos. A lista móvel pode exigir rolagem conforme
+a quantidade de eventos. Capturas em `.next/rebrand-stage7/`, com a revisão
+móvel geral ainda prevista para a etapa 9.
+
+Validação final da etapa 7:
+- Typecheck aprovado; lint dos dez arquivos de código/testes alterados limpo.
+- Lint geral executado: dois erros preexistentes (`integrations-workspace` e
+  `versions-workspace`) e três avisos; os três erros da Agenda foram resolvidos
+  sem desabilitar regras.
+- Suíte geral: 34 verificações aprovadas. Ensaio `test -- --calendar`: oito
+  verificações aprovadas com OAuth interceptado e provedor Google fictício.
+  Os testes cobrem CRUD, sobreposição, conflito entre abas, recorrência,
+  eventos somente leitura, dia/semana/mês, horários extremos e teclado.
+- Capturas finais 1440/834/390/320px; desktop e celular inspecionados contra
+  os prints correspondentes. Sem overflow global, erro de hidratação ou
+  requisição a serviço externo. Bancos temporários removidos ao terminar.
+
+Onze arquivos somente no frontend. As alterações anteriores do usuário foram
+preservadas. Testes executados sobre o workspace atual, sem validação de um
+checkout limpo do commit isolado. Docker Desktop iniciado para o PostgreSQL de
+teste; containers Castilho continuam parados. Sem build, remoção de volumes,
+alteração de backend/contratos/n8n ou conexão real ativada.

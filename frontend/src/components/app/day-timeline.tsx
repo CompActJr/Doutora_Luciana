@@ -38,9 +38,9 @@ function positions(events: readonly TimelineAppointment[], start: number, end: n
   flush(); return result;
 }
 
-export function DayTimeline({ date, label, appointments, today, nowMinute, startHour = 8, endHour = 18, pixelsPerHour = 56, showHours = true, onSelect }: {
+export function DayTimeline({ date, label, appointments, today, nowMinute, startHour = 8, endHour = 18, pixelsPerHour = 56, showHours = true, onSelect, disabled = false, showEmpty = true }: {
   date: string; label: string; appointments: readonly TimelineAppointment[]; today?: string; nowMinute?: number;
-  startHour?: number; endHour?: number; pixelsPerHour?: 30 | 56; showHours?: boolean; onSelect?: (id: string) => void;
+  startHour?: number; endHour?: number; pixelsPerHour?: 30 | 56; showHours?: boolean; onSelect?: (id: string) => void; disabled?: boolean; showEmpty?: boolean;
 }) {
   const start = startHour * 60, end = endHour * 60;
   const items = positions(appointments.filter(e => e.date === date), start, end, pixelsPerHour);
@@ -51,12 +51,12 @@ export function DayTimeline({ date, label, appointments, today, nowMinute, start
       {Array.from({ length: endHour - startHour + 1 }, (_, index) => <div key={index} className="absolute right-0 left-0 border-t border-line" style={{ top: index * pixelsPerHour }}>
         {showHours && <span className="absolute -top-2 -left-12 text-[10px] text-ink-soft">{String(startHour + index).padStart(2, "0")}:00</span>}
       </div>)}
-      {items.length === 0 && <p className="absolute inset-x-2 top-10 text-center text-xs text-ink-soft">Nenhuma consulta neste dia</p>}
+      {showEmpty && items.length === 0 && <p className="absolute inset-x-2 top-10 text-center text-xs text-ink-soft">Nenhuma consulta neste dia</p>}
       {items.map(({ event, top, height, column, columns }) => {
         const style: CSSProperties = { top, minHeight: height - 2, left: `${column * 100 / columns}%`, width: `calc(${100 / columns}% - 4px)` };
         const content = <><span className="block font-bold break-words">{event.name}</span><span className="mt-1 block text-[10px] break-words">{event.time}{event.procedure ? ` · ${event.procedure}` : ""}</span></>;
-        return <article key={event.id} style={style} className={cn("absolute rounded-xl text-xs", event.status ? surfaces[event.status] : "bg-ivory text-ink")}>
-          {onSelect ? <button type="button" onClick={() => onSelect(event.id)} className={cn("block min-h-[50px] w-full cursor-pointer rounded-xl p-2 text-left", whatsappHref(event.phone) && "pr-12")} aria-label={`Abrir consulta de ${event.name}, ${event.time}`}>{content}</button>
+        return <article key={event.id} style={style} className={cn("absolute rounded-[12px] text-xs", event.status ? surfaces[event.status] : "bg-ivory text-ink")}>
+          {onSelect ? <button type="button" disabled={disabled} onClick={() => onSelect(event.id)} className={cn("block min-h-[50px] w-full cursor-pointer rounded-[12px] p-2 text-left", whatsappHref(event.phone) && "pr-12")} aria-label={`Abrir consulta de ${event.name}, ${event.time}`}>{content}</button>
             : <div className={cn("p-2", whatsappHref(event.phone) && "pr-12")}>{content}</div>}
           <WhatsAppLink name={event.name} phone={event.phone} className="absolute top-0 right-0" />
         </article>;

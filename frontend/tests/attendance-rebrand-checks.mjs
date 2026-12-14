@@ -26,10 +26,12 @@ export async function runAttendanceRebrandChecks({ page, database, root, pass })
   await page.getByLabel("Pergunta 1", { exact: true }).fill("Como funciona a avaliação fictícia?");
   await page.getByRole("button", { name: "+ adicionar pergunta", exact: true }).click();
   await page.getByLabel("Pergunta 2", { exact: true }).fill("Preciso de avaliação fictícia?");
+  await page.getByLabel("Revisão do modelo", { exact: true }).selectOption("reviewed");
   await page.getByRole("button", { name: "Salvar", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "Rascunho salvo" }).waitFor();
   const stored = await database.responseTemplate.findUniqueOrThrow({ where: { id: item.id } });
   assert.equal(stored.title, title); assert.equal(stored.questionExamples.length, 2);
+  assert.equal(stored.reviewStatus, "reviewed");
   await page.screenshot({ path: path.join(directory, "respostas-1440.png"), fullPage: true });
   await test.getByRole("button", { name: "Testar sem IA" }).click();
   await test.getByLabel("Mensagem de teste", { exact: true }).fill("Como funciona a avaliação fictícia?");
@@ -60,6 +62,10 @@ export async function runAttendanceRebrandChecks({ page, database, root, pass })
   await page.goto("http://localhost:3100/conhecimento");
   await page.getByRole("button", { name: /Clínica fictícia/ }).click();
   await page.setViewportSize({ width: 1440, height: 1120 });
+  await page.getByLabel("Revisão da informação", { exact: true }).selectOption("needs_review");
+  await page.getByRole("button", { name: "Salvar", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Informação salva" }).waitFor();
+  assert.equal((await database.knowledgeEntry.findFirstOrThrow({ where: { title: "Clínica fictícia" } })).reviewStatus, "needs_review");
   await page.getByRole("button", { name: "Testar no simulador", exact: true }).click();
   await page.screenshot({ path: path.join(directory, "conhecimento-1440.png"), fullPage: true });
   await page.goto("http://localhost:3100/assistente");
