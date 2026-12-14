@@ -27,6 +27,7 @@ model User {
   accounts      Account[]
   simulations   Simulation[]
   aiWindow      AiRequestWindow?
+  behaviorRules AssistantBehaviorRule[]
 
   @@map("user")
 }
@@ -193,6 +194,24 @@ model Simulation {
 
   @@index([userId, updatedAt])
   @@map("simulation")
+}
+
+model AssistantBehaviorRule {
+  id                 String   @id @default(uuid())
+  text               String   @db.VarChar(1000)
+  isActive           Boolean  @default(true)
+  revision           Int      @default(1)
+  origin             String
+  sourceSimulationId String?
+  sourceMessageIndex Int?
+  createdBy          String
+  requestId          String   @unique
+  requestHash        String   @db.VarChar(64)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  creator            User     @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+
+  @@map("assistant_behavior_rule")
 }
 
 model AiRequestWindow {

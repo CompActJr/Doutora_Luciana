@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { mkdir } from "node:fs/promises";
+
+export async function runBehaviorRuleChecks({ page, database, root, pass }) {
+  const directory = path.join(root, "frontend/.next/behavior-rules");
+  await mkdir(directory, { recursive: true });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("http://localhost:3100/simulador");
+  await page.getByRole("button", { name: "Iniciar conversa", exact: true }).click();
+  await page.getByLabel("Mensagem de teste").fill("Como funciona a primeira consulta?");
+  await page.getByRole("button", { name: "Testar resposta", exact: true }).click();
+  await page.getByRole("button", { name: "Ajustar resposta 1", exact: true }).click();
+  await page.getByLabel("Regra de comportamento", { exact: true }).fill("Não informar preços. Encaminhar orçamento para avaliação fictícia.");
+  await page.getByRole("button", { name: "Salvar regra", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Regra salva. Inicie outra conversa" }).waitFor();
+  const stored = await database.assistantBehaviorRule.findFirstOrThrow();
+  assert.equal(stored.origin, "simulator"); assert.equal(stored.sourceMessageIndex, 1);
+  assert.equal(await database.simulationAdjustment.count(), 0);
+  await page.screenshot({ path: path.join(directory, "simulator-rule-desktop.png"), fullPage: true });
+  pass("Sempre salva regra persistente vinculada à mensagem, sem gerar proposta IA nem alterar texto-base");
+
+  await page.goto("http://localhost:3100/assistente");
+  const rules = page.getByRole("region", { name: "Regras de comportamento", exact: true });
+  await rules.getByText(stored.text, { exact: true }).waitFor();
+  await page.reload();
+  await rules.getByText(stored.text, { exact: true }).waitFor();
+  await rules.getByRole("button", { name: "Editar regra", exact: true }).click();
+  await page.getByLabel("Regra de comportamento", { exact: true }).fill("Não informar preços ou estimativas pelo chat fictício.");
+  await page.getByRole("button", { name: "Salvar regra", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Regra salva. Inicie outra conversa" }).waitFor();
+  assert.equal((await database.assistantBehaviorRule.findUniqueOrThrow({ where: { id: stored.id } })).revision, 2);
+  await page.getByRole("button", { name: "Fechar edição" }).click();
+  await rules.getByRole("button", { name: "Desativar regra", exact: true }).click();
+  await rules.getByRole("status").filter({ hasText: "Regra desativada" }).waitFor();
+  assert.equal((await database.assistantBehaviorRule.findUniqueOrThrow({ where: { id: stored.id } })).isActive, false);
+  await rules.getByRole("button", { name: "Reativar regra", exact: true }).click();
+  await rules.getByRole("status").filter({ hasText: "Regra habilitada" }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const createBox = await rules.getByRole("button", { name: "Nova regra", exact: true }).boundingBox();
+  const stickyBox = await page.locator(".assistant-step-actions").boundingBox();
+  assert.ok(createBox.y + createBox.height <= stickyBox.y, "Nova regra deve ficar acima da barra fixa ao rolar até o fim");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await rules.screenshot({ path: path.join(directory, "assistant-rules-mobile.png") });
+  pass("Assistente lista regras após recarregar, edita com revisão e desativa/reativa em 390px sem overflow");
+
+  await rules.getByRole("button", { name: "Editar regra", exact: true }).click();
+  await page.getByLabel("Regra de comportamento", { exact: true }).fill("Texto local que precisa ser preservado.");
+  await database.assistantBehaviorRule.update({ where: { id: stored.id }, data: { text: "Edição concorrente preservada.", revision: { increment: 1 } } });
+  await page.getByRole("button", { name: "Salvar regra", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: "Seu texto foi preservado" }).waitFor();
+  assert.equal(await page.getByLabel("Regra de comportamento", { exact: true }).inputValue(), "Texto local que precisa ser preservado.");
+  assert.equal((await database.assistantBehaviorRule.findUniqueOrThrow({ where: { id: stored.id } })).text, "Edição concorrente preservada.");
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.getByRole("button", { name: "Fechar edição" }).click();
+  assert.equal(await page.getByLabel("Regra de comportamento", { exact: true }).isVisible(), true);
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Fechar edição" }).click();
+  await rules.getByRole("button", { name: "Atualizar regras" }).click();
+  await rules.getByText("Edição concorrente preservada.", { exact: true }).waitFor();
+  pass("Conflito de regra preserva edição local e servidor; fechar edição exige descarte explícito");
+}

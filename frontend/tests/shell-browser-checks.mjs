@@ -32,7 +32,7 @@ export async function runShellChecks({ page, database, root, login, pass }) {
   pass("Rota antiga de versões continua protegida sem sessão");
   await login("admin");
   await page.goto("http://localhost:3100/dashboard");
-  await page.getByRole("heading", { name: "Olá, Dra. Luciana Conceição" }).waitFor();
+  await page.getByRole("heading", { name: /^Olá, Dra\. Luciana(?: Conceição)?$/ }).waitFor();
   await page.evaluate(() => localStorage.setItem("dra.sidebar.collapsed", "true"));
   await page.reload();
   assert.equal(await page.locator(".panel-sidebar, .sidebar-toggle, [data-sidebar-collapsed]").count(), 0);

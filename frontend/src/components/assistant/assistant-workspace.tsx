@@ -5,6 +5,7 @@ import type { AssistantSettings, AssistantSettingsInput, AssistantSettingsRespon
 import { ApiError, apiRequest } from "@/lib/api";
 import { confirmDiscard, useUnsavedChanges } from "@/lib/unsaved-changes";
 import { Icon } from "@/components/ui/icon";
+import { BehaviorRules } from "./behavior-rules";
 
 type Form = Omit<AssistantSettingsInput, "handoffTriggers"> & { triggers: string };
 const emptyForm: Form = { displayName: "", introduction: "", tone: "", boundaries: "", triggers: "", handoffMessage: "", schedulingInstructions: "" };
@@ -111,5 +112,6 @@ export function AssistantWorkspace() {
       <button className="button-secondary assistant-preview-toggle" aria-expanded={showPreview} aria-controls="assistant-preview" onClick={() => setShowPreview((value) => !value)}>{showPreview ? "Ocultar prévia" : "Ver prévia dos textos"}</button>
       <aside id="assistant-preview" className={`assistant-preview ${showPreview ? "is-visible" : ""}`} aria-labelledby="assistant-preview-title"><div className="section-heading"><h2 id="assistant-preview-title">Prévia dos textos</h2><span className="badge">Demonstrativa</span></div><p className="preview-description">Sem IA e sem envio de mensagens.</p><div className="conversation"><div className="conversation-heading"><span className="avatar">LC</span><strong>{form.displayName || "Nome da assistente"}</strong></div><div className="conversation-messages"><div className="message message-answer">{form.introduction || "A apresentação aparecerá aqui."}</div><p className="field-help">AO ENCAMINHAR PARA A EQUIPE</p><div className="message message-answer">{form.handoffMessage || "A mensagem de encaminhamento aparecerá aqui."}</div></div></div><div className="publication-card"><Icon name="lock" className="size-5" /><h3>Publicação</h3><p>Disponível após a integração com o WhatsApp.</p><button className="button-secondary" disabled>Publicar no WhatsApp</button></div></aside>
     </div>
+    <BehaviorRules />
   </div>;
 }

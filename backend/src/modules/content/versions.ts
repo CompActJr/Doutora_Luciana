@@ -2,14 +2,16 @@ import { createHash } from "node:crypto";
 import type { ContentSnapshot } from "@dra/contracts";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { AccessError } from "../users/service.js";
+import { behaviorRuleSelect } from "../assistant/behavior-rules.js";
 
 export async function readSnapshot(database: Prisma.TransactionClient): Promise<ContentSnapshot> {
-  const [responses, knowledge, assistant] = await Promise.all([
+  const [responses, knowledge, assistant, behaviorRules] = await Promise.all([
     database.responseTemplate.findMany({ orderBy: { id: "asc" } }),
     database.knowledgeEntry.findMany({ orderBy: { id: "asc" } }),
     database.assistantSettings.findUnique({ where: { id: "clinic" } }),
+    database.assistantBehaviorRule.findMany({ select: behaviorRuleSelect, orderBy: { id: "asc" } }),
   ]);
-  return JSON.parse(JSON.stringify({ schemaVersion: 1, responses, knowledge, assistant })) as ContentSnapshot;
+  return JSON.parse(JSON.stringify({ schemaVersion: 1, responses, knowledge, assistant, behaviorRules })) as ContentSnapshot;
 }
 export function fingerprint(snapshot: ContentSnapshot) {
   const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical)

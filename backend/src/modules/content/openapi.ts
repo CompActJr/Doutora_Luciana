@@ -32,6 +32,11 @@ export const panelOpenApi = {
   servers: [{ url: "/api/v1" }], security: [{ session: [] }, { secureSession: [] }],
   paths: {
     ...calendarPaths,
+    "/assistant-rules": {
+      get: operation("Listar regras de comportamento da clínica", object({ items: array(ref("BehaviorRule"), 100) })),
+      post: operation("Salvar regra revisada para novos testes com rascunhos", object({ rule: ref("BehaviorRule") }), object({ text: str(1000, 3), requestId: uuid, source: object({ simulationId: uuid, messageIndex: { type: "integer", minimum: 0, maximum: 39 } }) }, ["text", "requestId"]), { status: 201, description: "Sem chamada IA. Até 100 regras, 30 habilitadas. Origem validada como mensagem da assistente em conversa própria. Mesmo requestId/corpo retorna 200 sem duplicar; corpo diferente retorna 409. Não modifica versões ou conversas existentes. Uso no atendimento depende da ativação existente e integração." }),
+    },
+    "/assistant-rules/{id}": { patch: operation("Editar, desativar ou reativar regra", object({ rule: ref("BehaviorRule") }), object({ revision: integer, text: str(1000, 3), isActive: { type: "boolean" } }, ["revision"]), { parameters: parametersId, description: "Informe text ou isActive. Revisão obsoleta retorna 409. Origem e data de criação são imutáveis. Desativação vale nas novas cópias de rascunhos; não altera snapshots anteriores." }) },
     "/me": { get: operation("Usuário autenticado", object({ user: ref("User") })) },
     "/health": { get: { ...operation("Saúde da API", object({ status: { const: "ok" } })), security: [] } },
     "/ready": { get: { ...operation("Prontidão do banco", object({ status: { enum: ["ready", "unavailable"] } })), security: [] } },
@@ -59,6 +64,7 @@ export const panelOpenApi = {
     securitySchemes: { session: { type: "apiKey", in: "cookie", name: "better-auth.session_token" }, secureSession: { type: "apiKey", in: "cookie", name: "__Secure-better-auth.session_token" } },
     schemas: {
       ...calendarSchemas,
+      BehaviorRule: object({ id: uuid, text: str(1000, 3), isActive: { type: "boolean" }, revision: integer, origin: { enum: ["manual", "simulator"] }, sourceSimulationId: nullableUuid, sourceMessageIndex: { type: ["integer", "null"], minimum: 0, maximum: 39 }, ...timestamps }),
       Error: object({ message: str() }),
       User: object({ id: str(), name: str(), email: { type: "string", format: "email" }, role: { enum: ["admin", "editor"] }, disabled: { type: "boolean" }, createdAt: timestamps.createdAt }),
       ResponseInput: object(responseInput), Response: object({ ...responseInput, ...metadata }),
@@ -68,7 +74,7 @@ export const panelOpenApi = {
       KnowledgeSummary: object({ id: uuid, title: knowledgeInput.title, category: knowledgeInput.category, reviewStatus: knowledgeInput.reviewStatus, isActive: metadata.isActive, revision: integer, updatedAt: timestamps.updatedAt }),
       KnowledgeList: list("knowledge", "KnowledgeSummary"),
       Assistant: object({ ...assistantInput, id: { const: "clinic" }, revision: integer, ...timestamps }),
-      Snapshot: object({ schemaVersion: { const: 1 }, responses: { type: "array", items: ref("Response") }, knowledge: { type: "array", items: ref("Knowledge") }, assistant: { anyOf: [ref("Assistant"), { type: "null" }] } }),
+      Snapshot: object({ schemaVersion: { const: 1 }, responses: { type: "array", items: ref("Response") }, knowledge: { type: "array", items: ref("Knowledge") }, assistant: { anyOf: [ref("Assistant"), { type: "null" }] }, behaviorRules: array(ref("BehaviorRule"), 100) }, ["schemaVersion", "responses", "knowledge", "assistant"]),
       VersionSummary: object(versionProperties), Version: object({ ...versionProperties, snapshot: ref("Snapshot") }),
       Message: object({ role: { enum: ["user", "assistant"] }, content: str(), requestId: uuid, sources: array(object({ id: uuid, title: str(120), kind: { enum: ["response", "knowledge"] } }), 5) }, ["role", "content"]),
       Simulation: object({ id: uuid, mode: { enum: ["demo", "openai"] }, versionId: nullableUuid, fingerprint: versionProperties.fingerprint, messages: array(ref("Message"), 40), revision: integer, ...timestamps }),

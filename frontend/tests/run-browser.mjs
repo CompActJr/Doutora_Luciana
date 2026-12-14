@@ -66,7 +66,7 @@ try {
   async function login(role) { await page.goto("http://localhost:3100/login"); await page.getByLabel("E-mail", { exact: true }).fill(`browser-${role}@example.invalid`); await page.getByLabel("Senha", { exact: true }).fill(password); await page.getByRole("button", { name: "Entrar", exact: true }).click(); await page.waitForURL("**/dashboard"); if (!dashboardMode) await page.goto("http://localhost:3100/respostas"); }
   const { navigatePanel, runShellChecks } = await import("./shell-browser-checks.mjs");
   const navigate = (name, pathname) => navigatePanel(page, pathname);
-  if (process.argv.includes("--components")) {
+  if (process.argv.includes("--components") || process.argv.includes("--rules") || process.argv.includes("--dashboard")) {
     await login("admin");
   } else {
     const { runAuthChecks } = await import("./auth-browser-checks.mjs");
@@ -76,7 +76,15 @@ try {
     await runDesignBrowserChecks({ page, database, root, login, navigate, pass });
   }
   const { runComponentChecks } = await import("./components-browser-checks.mjs");
-  await runComponentChecks({ page, root, pass });
+  if (!process.argv.includes("--components") && !process.argv.includes("--dashboard")) {
+    const { runBehaviorRuleChecks } = await import("./behavior-rules-browser-checks.mjs");
+    await runBehaviorRuleChecks({ page, database, root, pass });
+  }
+  if (!process.argv.includes("--rules") && !process.argv.includes("--dashboard")) await runComponentChecks({ page, root, pass });
+  if (!process.argv.includes("--rules") && !process.argv.includes("--components")) {
+    const { runDashboardRebrandChecks } = await import("./dashboard-rebrand-checks.mjs");
+    await runDashboardRebrandChecks({ page, database, root, pass });
+  }
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   console.log(JSON.stringify({ passed: checks.length, checks, screenshots: ["frontend/.next/rebrand-stage2", "frontend/.next/rebrand-stage3", "frontend/.next/rebrand-stage4"], provider: "fixture local; sem chamadas externas" }, null, 2));
 } catch (error) {

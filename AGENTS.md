@@ -1,5 +1,16 @@
 # AGENTS.md — Painel da Dra. Luciana
 
+## Regras de comportamento — 10/12/2026
+
+O usuário ampliou o escopo do rebranding para implementar regras persistentes.
+`assistant_behavior_rule` guarda texto revisado, origem, data, atividade e revisão.
+Cadastro pelo simulador não chama IA nem substitui os limites existentes.
+Novas conversas com rascunhos copiam as regras; conversas/versões anteriores
+permanecem imutáveis. A API de automação projeta apenas regras da versão ativa;
+isso não ativa o WhatsApp. Detalhes e validação em
+[docs/REGRAS_DE_COMPORTAMENTO.md](docs/REGRAS_DE_COMPORTAMENTO.md).
+
+
 Referência de contexto e orientação para agentes que trabalham neste repositório.
 Mapeamento inicial: **11/11/2026**, com base na documentação, no código, no contrato e na planilha existentes.
 Atualização no mesmo dia: primeiro incremento da etapa 2 implementado; detalhes e evidências em [docs/ETAPA_2_CONTEUDO.md](docs/ETAPA_2_CONTEUDO.md).

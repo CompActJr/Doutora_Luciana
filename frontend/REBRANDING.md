@@ -331,3 +331,64 @@ verificações anteriores; sem erros de hidratação nem requisições externas.
 
 Nenhum dado ou endpoint adicional é necessário para esta etapa. Não houve
 build, envio externo nem acesso a credenciais reais.
+
+## Etapa 5 — Início (14/12/2026)
+
+Início refeito com React/Tailwind: cards com logos oficiais, saudação responsiva,
+agenda mensal ligada aos compromissos, Dia/Semana/Mês, Lista/Grade e mapa de
+contagens. Semana de segunda a sábado; compromissos de dia inteiro ou fora de
+8h–18h continuam acessíveis. No celular, tira semanal, lista do dia, linha do
+horário atual e atalho dourado para o simulador. No tablet, agenda e compromissos
+lado a lado e ajuste sobre a parte inferior da conversa.
+
+Simulador integrado reutiliza a API existente, revisão e idempotência. Conversar /
+Ajustar respostas, seleção por teclado, atalhos de orientação, nova conversa,
+menu de modo/conteúdo/histórico e compositor limitado a 2.000 caracteres.
+Sempre salva a regra revisada, sem chamada IA; ajuste de texto usa a proposta
+editável existente e exige modelo vinculado. Nada ativa WhatsApp ou altera
+conversas antigas. O complemento funcional autorizado está documentado em
+`../docs/REGRAS_DE_COMPORTAMENTO.md`.
+
+Arquivos principais:
+- `src/app/(painel)/dashboard/page.tsx` e `src/components/dashboard/*.tsx`;
+- `src/components/simulator/{simulator-workspace,behavior-adjustment,adjustment-panel}.tsx`;
+- `src/components/assistant/{behavior-rule-editor,behavior-rules,assistant-workspace}.tsx`;
+- `src/components/app/chat-composer.tsx`;
+- `tests/{dashboard-rebrand-checks,behavior-rules-browser-checks,shell-browser-checks,run-browser}.mjs`;
+- complemento de regras em Prisma/migration, contratos, API de assistente,
+  snapshot, motor IA, projeção de automação, OpenAPI e teste de integração.
+
+Validação:
+- Typecheck do frontend aprovado após a revisão final.
+- Ensaio completo: 30 verificações aprovadas; após o refinamento visual,
+  reensaio específico do Início: 4 aprovações. Sem erro de hidratação ou
+  requisição externa; banco e provedores fictícios isolados.
+- Lint dos componentes do dashboard/simulador, novos editores e teste novo:
+  sem erros/avisos. Lint geral executado, ainda reprovado por 9 erros e 3 avisos
+  preexistentes em telas legadas/configuração. Reduzido de 12 erros e 5 avisos
+  registrados na etapa 4; nenhuma regra desabilitada.
+- A integração do pré-requisito funcional foi validada em 10/12: 81 aprovações
+  e 2 cenários externos não executados, conforme relatório próprio.
+- Capturas em `.next/rebrand-stage5/inicio-{1440,834,390,320}.png` e
+  `inicio-1440-vazio.png`, comparadas com prints 02, 10 e 21 do handoff.
+
+Diferenças dos prints: dados e data refletem a API/relógio, sem os pacientes do
+mockup; consumo indisponível substitui saldo/barra fictícios; itens neutros sem
+status clínico ou WhatsApp quando os campos não existem. Mensagens não exibem
+hora inventada. Avisos distinguem demonstração de IA e regras para novos testes
+com rascunhos, sem afirmar “já em uso no atendimento”. O ajuste mantém revisão,
+feedback e opção de fechar, portanto tem altura maior que o exemplo do tablet.
+Há pequenas diferenças de espaçamento, tipografia e altura; sem promessa de
+igualdade pixel a pixel. As capturas com eventos usam fixtures somente no ensaio.
+
+Dados ainda ausentes: endpoint financeiro de saldo/consumo mensal OpenAI em R$;
+campos estruturados de paciente, procedimento, telefone e status clínico nos
+compromissos; timestamp por mensagem da simulação. A API de regras deixou de
+ser pendência (`GET/POST /api/v1/assistant-rules`, `PATCH /:id`).
+
+O commit é específico desta etapa, preservando trabalho anterior no workspace.
+Os testes validam esse workspace, que já continha bases de conta única,
+automação e ajustes ainda não commitadas; não representam ensaio de checkout
+limpo do commit isolado. Nenhum workflow n8n foi modificado nesta etapa.
+Docker foi iniciado para os ensaios; a pedido do usuário, os 11 containers da
+Castilho foram parados, sem remover dados/volumes. Sem build ou chamada paga.

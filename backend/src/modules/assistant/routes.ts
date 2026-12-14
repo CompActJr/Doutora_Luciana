@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { createDatabase } from "../../plugins/database.js";
 import { AccessError } from "../users/service.js";
 import { parseContent } from "../content/validation.js";
+import { registerBehaviorRuleRoutes } from "./behavior-rules.js";
 
 const settingsSchema = z.strictObject({
   displayName: z.string().trim().min(1).max(80),
@@ -17,6 +18,7 @@ const settingsSchema = z.strictObject({
 type Services = { database: ReturnType<typeof createDatabase>; currentUser: (request: FastifyRequest) => Promise<{ id: string }> };
 
 export async function registerAssistantRoutes(app: FastifyInstance, { database, currentUser }: Services) {
+  await registerBehaviorRuleRoutes(app, { database, currentUser });
   app.get("/api/v1/assistant-settings", async (request) => {
     await currentUser(request);
     return { settings: await database.assistantSettings.findUnique({ where: { id: "clinic" } }) };

@@ -81,12 +81,40 @@ export type AssistantSettings = AssistantSettingsInput & {
 };
 export type AssistantSettingsResponse = { settings: AssistantSettings | null };
 
-export type ContentSnapshot = { schemaVersion: 1; responses: ResponseTemplate[]; knowledge: KnowledgeEntry[]; assistant: AssistantSettings | null };
+export type AssistantBehaviorRule = {
+  id: string; text: string; isActive: boolean; revision: number;
+  origin: "manual" | "simulator"; sourceSimulationId: string | null; sourceMessageIndex: number | null;
+  createdAt: string; updatedAt: string;
+};
+export type BehaviorRuleCreateInput = { text: string; requestId: string; source?: { simulationId: string; messageIndex: number } };
+export type BehaviorRuleUpdateInput = { revision: number; text?: string; isActive?: boolean };
+export type BehaviorRuleResponse = { rule: AssistantBehaviorRule };
+export type BehaviorRulesResponse = { items: AssistantBehaviorRule[] };
+// Ausente em snapshots históricos: equivale a nenhuma regra, sem alterar seu fingerprint.
+export type ContentSnapshot = { schemaVersion: 1; responses: ResponseTemplate[]; knowledge: KnowledgeEntry[]; assistant: AssistantSettings | null; behaviorRules?: AssistantBehaviorRule[] };
 export type ContentVersionSummary = { id: string; number: number; fingerprint: string; note: string; actorId: string; restoredFrom: string | null; createdAt: string };
 export type ContentVersion = ContentVersionSummary & { snapshot: ContentSnapshot };
 export type ContentDraftResponse = { snapshot: ContentSnapshot; fingerprint: string; issues: string[]; activeVersionId: string | null };
 export type ContentVersionsResponse = { items: ContentVersionSummary[]; total: number; page: number; pageSize: number; activeVersionId: string | null };
 export type AiStatusResponse = { available: boolean; model: string | null; whatsappEnabled: false };
+export type SimulationAdjustment = {
+  id: string; simulationId: string | null; messageIndex: number; target: "response" | "assistant";
+  responseId: string | null; baseRevision: number; baseText: string; instruction: string;
+  proposedText: string | null; status: "generating" | "ready" | "failed" | "applied";
+  createdAt: string; appliedAt: string | null;
+};
+export type SimulationAdjustmentResponse = { adjustment: SimulationAdjustment };
+/** Leitura de serviço: somente a versão ativa, sem metadados editoriais ou de conta. */
+export type AutomationContentResponse = {
+  version: { id: string; number: number; fingerprint: string; createdAt: string };
+  content: {
+    schemaVersion: 1;
+    responses: (Pick<ResponseTemplateInput, "title" | "category" | "questionExamples" | "answer" | "variations"> & { id: string })[];
+    knowledge: (Pick<KnowledgeEntryInput, "title" | "category" | "content"> & { id: string })[];
+    assistant: AssistantSettingsInput;
+    behaviorRules: Pick<AssistantBehaviorRule, "id" | "text" | "revision">[];
+  };
+};
 export type SimulationMessage = { role: "user" | "assistant"; content: string; requestId?: string; sources?: { id: string; title: string; kind: "response" | "knowledge" }[] };
 export type Simulation = { id: string; mode: "demo" | "openai"; versionId: string | null; fingerprint: string; messages: SimulationMessage[]; revision: number; createdAt: string; updatedAt: string };
 export type SimulationResponse = { simulation: Simulation };
