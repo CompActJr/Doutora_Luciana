@@ -531,3 +531,72 @@ preservadas. Testes executados sobre o workspace atual, sem validação de um
 checkout limpo do commit isolado. Docker Desktop iniciado para o PostgreSQL de
 teste; containers Castilho continuam parados. Sem build, remoção de volumes,
 alteração de backend/contratos/n8n ou conexão real ativada.
+
+## Etapa 8 — Integrações (14/12/2026)
+
+Tela refeita conforme o print 06: três cartões com logos oficiais, ChatGPT em
+marinho, Google Agenda e WhatsApp em branco, selos e ações em pílula. A grade
+usa colunas de pelo menos 340px no tablet/desktop e uma coluna no celular.
+O acesso continua exclusivo da doutora, com a sessão validada na página.
+
+O cartão ChatGPT usa `GET /api/v1/ai/status` para configuração e modelo. Atualizar
+mostra carregamento, remove informação antiga e permite repetir após falha,
+sem gerar respostas ou gastar créditos. “Configurada” indica presença da
+configuração, sem afirmar conexão externa validada. Saldo, consumo e histórico
+continuam com estados vazios; não há barras, valores ou porcentagens fictícias.
+“Adicionar créditos” abre o painel oficial da OpenAI em outra aba.
+
+Google Agenda reutiliza o painel e os handlers existentes com uma variante
+visual: autorização, seleção de agenda, revisão/geração, reconexão, confirmação
+de desconexão e estados de erro permanecem disponíveis. Os benefícios descrevem
+a gestão manual existente, sem prometer consulta de horários pela assistente.
+Sem configuração, a autorização não aparece. WhatsApp mostra “Desconectado”,
+“Em preparação”, número/última resposta indisponíveis e atalho ao simulador.
+O botão antigo “Publicar no WhatsApp” foi removido, e seu teste foi atualizado.
+
+Esclarecimento sobre consumo e saldo:
+- A configuração local já contém chave e modelo da OpenAI; não foram alterados
+  nem expostos. Configuração da IA e integração financeira são coisas distintas.
+- Consultar gasto é tecnicamente possível pela
+  [API Costs](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs),
+  com credencial administrativa conforme
+  [OpenAI Docs — Admin APIs](https://developers.openai.com/api/docs/guides/admin-apis).
+  Falta integrar essa consulta ao backend e fornecer os dados ao frontend,
+  delimitados por projeto/período, com moeda explícita e atualização conhecida.
+- Mostrar valores em R$ exige definir também a conversão e sua referência.
+  Gasto acumulado não equivale ao saldo restante de créditos. Não foi encontrado
+  um endpoint público documentado para esse saldo nas referências consultadas.
+- Portanto, “indisponível” descreve o contrato atual do nosso painel, não uma
+  impossibilidade de obter consumo. Esta etapa permanece restrita ao frontend.
+
+Arquivos alterados: `src/components/content/integrations-workspace.tsx`,
+`src/components/calendar/connection-panel.tsx`,
+`tests/integrations-rebrand-checks.mjs` (novo),
+`tests/design-browser-checks.mjs`, `tests/run-browser.mjs` e este relatório.
+A limpeza anterior de acesso por perfil no workspace foi mantida na reescrita
+do componente; a página e as demais alterações preexistentes foram preservadas.
+
+Capturas em `.next/rebrand-stage8/`, incluindo conexão ausente, conta Google
+conectada, 1440/834/390/320px. Diferenças do print: modelo e dados são fixtures;
+saldo/gráfico são vazios, WhatsApp está desconectado e o Google descreve uso
+manual. Mensagens explicativas, refresh da IA e estados de conexão aumentam
+algumas alturas. A moldura mantém a altura mínima definida no shell. Não há
+print móvel específico de Integrações; a revisão geral segue na etapa 9.
+
+Validação final da etapa 8:
+- Typecheck aprovado; lint dos cinco arquivos de código/testes alterados limpo.
+- Lint geral: um erro preexistente em `versions-workspace.tsx` e três avisos.
+  O erro antigo de atualização de estado em Integrações foi resolvido.
+- Suíte geral do frontend: 38 verificações aprovadas, quatro delas novas nesta
+  etapa. Regressão da Agenda: oito verificações aprovadas, incluindo OAuth com
+  PKCE interceptado, CRUD no provedor fictício e conflitos entre abas.
+- Novos testes de cartão usam respostas HTTP fictícias para estados e erros;
+  não comprovam conexão real ou dados financeiros. Nenhuma chamada OpenAI paga,
+  acesso ao Google real ou envio de WhatsApp foi realizado. Sem erro de
+  hidratação, requisição externa de navegador ou overflow global nas larguras
+  verificadas. Bancos e servidores temporários foram removidos ao terminar.
+
+Seis arquivos somente no frontend. Alterações anteriores do workspace
+preservadas; os testes validam esse workspace, sem ensaio de checkout limpo do
+commit isolado. Sem build, alteração de credenciais, remoção de volumes ou
+mudança em backend/Prisma/contratos/n8n. Castilho permanece parado.

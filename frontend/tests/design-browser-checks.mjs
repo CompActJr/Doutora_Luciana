@@ -132,7 +132,8 @@ export async function runDesignBrowserChecks({ page, database, root, login, navi
   assert.equal(await page.getByRole("link", { name: "Conta", exact: true }).count(), 1);
   assert.equal(await page.evaluate(async () => (await fetch("/api/v1/calendar/status")).status), 200);
   await page.getByRole("link", { name: "Integrações", exact: true }).click();
-  await page.getByRole("button", { name: "Publicar no WhatsApp", exact: true }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "Publicar no WhatsApp", exact: true }).isDisabled(), true);
-  pass("Menu Mais usa dados da sessão, permite saída e restringe o painel à conta única e publicação bloqueada");
+  await page.getByRole("link", { name: "Testar no simulador", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Publicar no WhatsApp", exact: true }).count(), 0);
+  await page.getByText("O atendimento pelo WhatsApp ainda não foi ativado.", { exact: true }).waitFor();
+  pass("Menu Mais usa dados da sessão, permite saída e restringe o painel à conta única, com WhatsApp ainda não ativado");
 }

@@ -70,6 +70,8 @@ try {
     await login("admin");
     const { runCalendarRebrandChecks } = await import("./calendar-rebrand-checks.mjs");
     await runCalendarRebrandChecks({ page, context, database, root, pass });
+  } else if (process.argv.includes("--integrations")) {
+    await login("admin");
   } else {
     if (process.argv.includes("--components") || process.argv.includes("--rules") || process.argv.includes("--dashboard") || process.argv.includes("--attendance")) {
       await login("admin");
@@ -95,8 +97,12 @@ try {
       await runAttendanceRebrandChecks({ page, database, root, pass });
     }
   }
+  if (!calendarMode && !["--rules", "--components", "--dashboard", "--attendance"].some(flag => process.argv.includes(flag))) {
+    const { runIntegrationsRebrandChecks } = await import("./integrations-rebrand-checks.mjs");
+    await runIntegrationsRebrandChecks({ page, root, pass });
+  }
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log(JSON.stringify({ passed: checks.length, checks, screenshots: calendarMode ? ["frontend/.next/rebrand-stage7"] : ["frontend/.next/rebrand-stage2", "frontend/.next/rebrand-stage3", "frontend/.next/rebrand-stage4", "frontend/.next/rebrand-stage5", "frontend/.next/rebrand-stage6"], provider: "fixture local; sem chamadas externas" }, null, 2));
+  console.log(JSON.stringify({ passed: checks.length, checks, screenshots: calendarMode ? ["frontend/.next/rebrand-stage7"] : process.argv.includes("--integrations") ? ["frontend/.next/rebrand-stage8"] : ["frontend/.next/rebrand-stage2", "frontend/.next/rebrand-stage3", "frontend/.next/rebrand-stage4", "frontend/.next/rebrand-stage5", "frontend/.next/rebrand-stage6", "frontend/.next/rebrand-stage8"], provider: "fixture local; sem chamadas externas" }, null, 2));
 } catch (error) {
   if (page) { const dir = path.join(root, "frontend/.next/rebrand-stage2"); await mkdir(dir, { recursive: true }); await page.screenshot({ path: path.join(dir, "failure.png"), fullPage: true }).catch(() => {}); }
   console.error(error instanceof Error ? error.stack : "Falha no ensaio de navegador."); process.exitCode = 1;
