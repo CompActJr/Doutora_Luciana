@@ -1,0 +1,21 @@
+# Usar após compose.yaml e compose.prod.yaml. Sem porta publicada ou rota no Caddy.
+services:
+  backend:
+    environment:
+      EVOLUTION_API_URL: http://evolution:8080
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:?Configure EVOLUTION_API_KEY}
+      EVOLUTION_INSTANCE: ${EVOLUTION_INSTANCE:?Configure EVOLUTION_INSTANCE}
+  evolution-db:
+    extends: { file: compose.evolution.yaml, service: evolution-db }
+  evolution:
+    extends: { file: compose.evolution.yaml, service: evolution }
+    ports: !reset []
+    environment:
+      SERVER_URL: http://evolution:8080
+      DATABASE_CONNECTION_CLIENT_NAME: evolution_dra_prod
+networks:
+  evolution_db:
+    internal: true
+volumes:
+  evolution_db:
+  evolution_instances:
