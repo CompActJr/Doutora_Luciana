@@ -44,12 +44,17 @@ try {
   created = true;
   connection.pathname = `/${database}`;
   const env = { ...process.env, DATABASE_URL: connection.toString(), TEST_DATABASE_URL: connection.toString() };
+  if (process.argv.includes("--n8n")) env.TEST_N8N_LOCAL = "true";
   if (smtp) {
     env.TEST_SMTP_API = "http://127.0.0.1:18025";
     env.NODE_EXTRA_CA_CERTS = path.join(certDirectory, "cert.pem");
   }
   run(pnpm[0], [...pnpm[1], "run", "db:migrate"], env);
-  run(pnpm[0], [...pnpm[1], "--filter", "@dra/backend", "run", "test:integration"], env);
+  if (process.argv.includes("--n8n")) {
+    run(pnpm[0], [...pnpm[1], "--filter", "@dra/backend", "exec", "node", "--import", "tsx", "--test", "tests/integration/n8n-automation.test.ts"], env);
+  } else if(process.argv.includes("--automation")) {
+    run(pnpm[0],[...pnpm[1],"--filter","@dra/backend","exec","node","--import","tsx","--test","tests/integration/automation-runtime.test.ts"],env);
+  } else run(pnpm[0], [...pnpm[1], "--filter", "@dra/backend", "run", "test:integration"], env);
 } finally {
   try {
     if (created) run("docker", [...compose, "exec", "-T", "postgres", "dropdb", "-U", "postgres", "--force", database]);

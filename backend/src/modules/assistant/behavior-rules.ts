@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { SimulationMessage } from "@dra/contracts";
 import type { createDatabase } from "../../plugins/database.js";
 import { AccessError } from "../users/service.js";
+import { saveAndPublish } from "../content/versions.js";
 import { contentId, contentRevision, parseContent } from "../content/validation.js";
 
 export const behaviorRuleSelect = {
@@ -24,7 +25,7 @@ export async function registerBehaviorRuleRoutes(app: FastifyInstance, { databas
     const user = await currentUser(request);
     const input = parseContent(createSchema, request.body);
     const requestHash = createHash("sha256").update(JSON.stringify({ text: input.text, source: input.source ?? null })).digest("hex");
-    const result = await database.$transaction(async tx => {
+    const result = await saveAndPublish(database, user.id, async tx => {
       // Serializa limites e repetição, inclusive entre abas; não altera a titularidade.
       await tx.$queryRaw`SELECT "id" FROM "panelOwner" WHERE "id" = 'clinic' FOR UPDATE`;
       const prior = await tx.assistantBehaviorRule.findUnique({ where: { requestId: input.requestId } });
@@ -44,21 +45,21 @@ export async function registerBehaviorRuleRoutes(app: FastifyInstance, { databas
         origin: input.source ? "simulator" : "manual", sourceSimulationId: input.source?.simulationId, sourceMessageIndex: input.source?.messageIndex,
       }, select: behaviorRuleSelect });
       return { created: true, rule };
-    });
+    }, () => "Regra de comportamento salva");
     return reply.code(result.created ? 201 : 200).send({ rule: result.rule });
   });
   app.patch("/api/v1/assistant-rules/:id", async request => {
-    await currentUser(request);
+    const actor = await currentUser(request);
     const { id } = parseContent(contentId, request.params);
     const { revision, ...data } = parseContent(updateSchema, request.body);
-    const rule = await database.$transaction(async tx => {
+    const rule = await saveAndPublish(database, actor.id, async tx => {
       await tx.$queryRaw`SELECT "id" FROM "panelOwner" WHERE "id" = 'clinic' FOR UPDATE`;
       const current = await tx.assistantBehaviorRule.findUnique({ where: { id } });
       if (!current) throw new AccessError(404, "Regra não encontrada.");
       if (current.revision !== revision) throw new AccessError(409, "A regra mudou. Reabra a versão atual antes de salvar.");
       if (data.isActive && !current.isActive && await tx.assistantBehaviorRule.count({ where: { isActive: true } }) >= 30) throw new AccessError(409, "Limite de 30 regras habilitadas.");
       return tx.assistantBehaviorRule.update({ where: { id }, data: { ...data, revision: { increment: 1 } }, select: behaviorRuleSelect });
-    });
+    }, () => "Regra de comportamento salva");
     return { rule };
   });
 }

@@ -83,13 +83,13 @@ try {
     const createdResponses = await transaction.responseTemplate.createMany({
       data: responses.map((response, index) => ({
         ...response, id: `de000001-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
-        category: "Exemplos de atendimento", reviewStatus: "needs_review" as const,
+        category: "Exemplos de atendimento", kind: "response", isActive: false,
       })), skipDuplicates: true,
     });
-    const createdKnowledge = await transaction.knowledgeEntry.createMany({
-      data: knowledge.map((entry, index) => ({
-        ...entry, id: `de000002-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
-        category: "Exemplos para revisão", reviewStatus: "needs_review" as const,
+    const createdKnowledge = await transaction.responseTemplate.createMany({
+      data: knowledge.map(({ title, content }, index) => ({
+        title, answer: content, id: `de000002-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+        category: "Exemplos para revisão", kind: "knowledge", isActive: false,
       })), skipDuplicates: true,
     });
     const createdSettings = await transaction.assistantSettings.createMany({ data: [{

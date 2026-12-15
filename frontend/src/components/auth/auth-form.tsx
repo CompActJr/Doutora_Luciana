@@ -6,6 +6,7 @@ import logo from "../../../public/brand/logo-vertical-colorida.png";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api";
 import { PasswordField } from "@/components/ui/password-field";
 
@@ -15,18 +16,25 @@ export function AuthForm({ mode, token }: { mode: Mode; token?: string }) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [done, setDone] = useState(false);
+  const router = useRouter();
   const title = mode === "login" ? "Entrar no painel" : mode === "recover" ? "Recuperar acesso" : "Criar nova senha";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setPending(true); setMessage("");
+    let navigating = false;
     try {
       if (mode === "login") {
         await apiRequest("/auth/sign-in/email", { method: "POST", body: JSON.stringify({
           email: String(form.get("email")).trim(), password: form.get("password"), rememberMe: false,
         }) });
-        window.location.assign("/respostas");
+        // O cookie da sessão nova já foi gravado pela API. `replace` tira o
+        // login do histórico e `refresh` descarta o cache do roteador, para
+        // que layouts protegidos sejam renderizados no servidor com essa sessão.
+        navigating = true;
+        router.replace("/dashboard");
+        router.refresh();
       } else if (mode === "recover") {
         await apiRequest("/auth/request-password-reset", { method: "POST", body: JSON.stringify({
           email: String(form.get("email")).trim(), redirectTo: `${window.location.origin}/redefinir-senha`,
@@ -41,7 +49,7 @@ export function AuthForm({ mode, token }: { mode: Mode; token?: string }) {
       setMessage(mode === "login" && error instanceof Error && /sessão|permissão|dados/.test(error.message)
         ? "E-mail ou senha inválidos, ou acesso indisponível."
         : error instanceof Error ? error.message : "Não foi possível conectar. Tente novamente.");
-    } finally { setPending(false); }
+    } finally { if (!navigating) setPending(false); } // evita novo envio enquanto o painel abre
   }
 
   const showForm = !done && !(mode === "reset" && !token);

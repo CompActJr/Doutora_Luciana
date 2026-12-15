@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { CalendarStatus } from "@dra/contracts";
 import { createApp } from "../../src/app.js";
 import { createAuth } from "../../src/modules/auth/auth.js";
 import { readEnvironment } from "../../src/config/env.js";
 import { createDatabase } from "../../src/plugins/database.js";
-import { createUser, AccessError } from "../../src/modules/users/service.js";
+import { AccessError } from "../../src/modules/users/service.js";
+import { createTestOwner } from "../fixtures/owner.js";
 import { createCalendarFixture } from "../fixtures/calendar-provider.js";
 import { decryptToken, encryptToken } from "../../src/modules/calendar/crypto.js";
 import { localToInstant } from "../../src/modules/calendar/time.js";
 import { createGoogleCalendarProvider, CalendarAuthError } from "../../src/modules/calendar/google.js";
+import { appointmentState, appointmentStateKey } from "../../src/modules/calendar/appointment-status.js";
 
 const databaseURL = process.env.TEST_DATABASE_URL;
 if (!databaseURL) throw new Error("Execute pnpm run test:integration na raiz.");
@@ -24,14 +26,12 @@ test("Google Agenda: OAuth, permissões, horários e operações com provedor is
   const unconfigured = createApp({ logger: false, checkDatabase: async () => {}, authServices: { ...services, env: { ...env, GOOGLE_CALENDAR_CLIENT_ID: undefined }, calendarProvider: undefined } });
   t.after(async () => { await app.close(); await unconfigured.close(); await database.calendarOAuthState.deleteMany(); await database.calendarConnection.deleteMany(); await database.$disconnect(); });
   const password = randomBytes(24).toString("hex");
-  const admin = await createUser(database, { name: "Admin agenda", email: "agenda-admin@example.invalid", password, role: "admin" });
-  const editor = await createUser(database, { name: "Editor agenda", email: "agenda-editor@example.invalid", password, role: "editor" });
-  const otherAdmin = await createUser(database, { name: "Outra admin agenda", email: "agenda-other@example.invalid", password, role: "admin" });
+  const admin = await createTestOwner(database, { name: "Admin agenda", email: "agenda-admin@example.invalid", password });
   async function login(email: string, ip: string) {
     const result = await app.inject({ method: "POST", url: "/api/v1/auth/sign-in/email", payload: { email, password }, headers: { origin: env.APP_ORIGIN }, remoteAddress: ip }); assert.equal(result.statusCode, 200);
     const raw = result.headers["set-cookie"]; return (Array.isArray(raw) ? raw : raw ? [raw] : []).map((value) => value.split(";")[0]).join("; ");
   }
-  const cookie = await login(admin.email, "198.51.100.140"), editorCookie = await login(editor.email, "198.51.100.141"), otherCookie = await login(otherAdmin.email, "198.51.100.142");
+  const cookie = await login(admin.email, "198.51.100.140");
   const request = (method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, payload?: object, who = cookie) => app.inject({ method, url: `/api/v1/calendar${path}`, headers: { origin: env.APP_ORIGIN, cookie: who }, ...(payload ? { payload } : {}) });
   const status = async () => (await request("GET", "/status")).json<CalendarStatus>();
   const version = async () => { const value = await status(); return { connectionRevision: value.revision, connectionGeneration: value.generation }; };
@@ -41,8 +41,8 @@ test("Google Agenda: OAuth, permissões, horários e operações com provedor is
   let eventId = "";
 
   await t.test("agenda é exclusiva de admin; mutações exigem origem e JSON", async () => {
-    const paths = [["GET", "/status", undefined], ["POST", "/connect", {}], ["GET", "/calendars", undefined], ["PUT", "/selection", {}], ["GET", "/events", undefined], ["POST", "/events", {}], ["PATCH", "/events/fakeid", {}], ["DELETE", "/events/fakeid", {}], ["POST", "/disconnect", {}]] as const;
-    for (const [method, path, payload] of paths) { assert.equal((await request(method, path, payload, "")).statusCode, 401); assert.equal((await request(method, path, payload, editorCookie)).statusCode, 403); }
+    const paths = [["GET", "/status", undefined], ["POST", "/connect", {}], ["GET", "/calendars", undefined], ["PUT", "/selection", {}], ["GET", "/events", undefined], ["POST", "/events", {}], ["PATCH", "/events/fakeid", {}], ["PATCH", "/events/fakeid/status", {}], ["DELETE", "/events/fakeid", {}], ["POST", "/disconnect", {}]] as const;
+    for (const [method, path, payload] of paths) { assert.equal((await request(method, path, payload, "")).statusCode, 401); }
     assert.equal((await app.inject({ method: "POST", url: "/api/v1/calendar/connect", payload: {}, headers: { cookie, origin: "https://hostile.invalid" } })).statusCode, 403);
     assert.equal((await app.inject({ method: "POST", url: "/api/v1/calendar/connect", payload: "{}", headers: { cookie, origin: env.APP_ORIGIN, "content-type": "text/plain" } })).statusCode, 415);
   });
@@ -56,7 +56,7 @@ test("Google Agenda: OAuth, permissões, horários e operações com provedor is
     const state = await connect();
     const stored = await database.calendarOAuthState.findUniqueOrThrow({ where: { userId: admin.id } });
     assert.notEqual(stored.stateHash, state); assert.match(stored.verifierCipher, /^v1\./); assert.ok(!stored.verifierCipher.includes("fixture"));
-    assert.equal((await callback(state, "fixture-code", otherCookie)).statusCode, 400);
+    assert.equal((await callback(state, "fixture-code", "")).statusCode, 401);
     const denied = await request("GET", `/oauth/callback?state=${state}&error=access_denied`); assert.match(String(denied.headers.location), /connection=denied/); assert.equal(fixture.controls.exchanged, 0);
     assert.equal((await callback(state)).statusCode, 400);
     const expired = await connect(); await database.calendarOAuthState.update({ where: { userId: admin.id }, data: { expiresAt: new Date(Date.now() - 1000) } }); assert.equal((await callback(expired)).statusCode, 400);
@@ -112,11 +112,102 @@ test("Google Agenda: OAuth, permissões, horários e operações com provedor is
     assert.equal((await request("PATCH", "/events/guests", { ...data, ...await version(), etag: '"guest1"' })).statusCode, 409);
     assert.equal((await request("DELETE", "/events/guests", { ...await version(), etag: '"guest1"', confirmCancellation: true })).statusCode, 409);
   });
-  await t.test("cancelamento exige confirmação/etag e preserva os demais eventos", async () => {
+  await t.test("estado persiste no Google, não muda o hash e não exige editar horário sobreposto", async () => {
+    const source = fixture.records.get(eventId)!;
+    const hash = source.extendedProperties!.private!.draPayloadHash;
+    assert.equal(JSON.parse(source.extendedProperties!.private![appointmentStateKey]).status, "waiting");
+    fixture.records.set("overlapstate", { ...source, id: "overlapstate", extendedProperties: undefined });
+    source.extendedProperties!.private!.thirdParty = "preserve";
+    const input = { ...await version(), etag: source.etag, appointmentStatus: "confirmed" };
+    const result = await request("PATCH", `/events/${eventId}/status`, input);
+    assert.equal(result.statusCode, 200); assert.equal(result.json().event.appointmentStatus, "confirmed");
+    assert.equal(fixture.records.get(eventId)!.extendedProperties!.private!.draPayloadHash, hash);
+    assert.equal(fixture.records.get(eventId)!.extendedProperties!.private!.thirdParty, "preserve");
+    assert.equal(fixture.records.get(eventId)!.start.dateTime, source.start.dateTime);
+    assert.equal((await request("PATCH", `/events/${eventId}/status`, input)).statusCode, 409);
+    const noOp = await request("PATCH", `/events/${eventId}/status`, { ...input, etag: result.json().event.etag });
+    assert.equal(noOp.json().event.etag, result.json().event.etag);
+    fixture.records.delete("overlapstate");
+    const current = await version();
+    const query = new URLSearchParams({ from: "2030-03-04", to: "2030-03-05", connectionRevision: String(current.connectionRevision), connectionGeneration: current.connectionGeneration! });
+    const listed = (await request("GET", `/events?${query}`)).json().items.find((item: { id: string }) => item.id === eventId);
+    assert.equal(listed.appointmentStatus, "confirmed"); assert.ok(listed.statusUpdatedAt); assert.ok(!JSON.stringify(listed).includes(hash));
+  });
+  await t.test("alteração externa torna estado obsoleto; limpeza, falhas e validações preservam evento", async () => {
+    const source = fixture.records.get(eventId)!;
+    const input = { ...await version(), etag: source.etag };
+    assert.equal((await request("PATCH", `/events/${eventId}/status`, { ...input, appointmentStatus: "done" })).statusCode, 400);
+    assert.equal((await request("PATCH", `/events/${eventId}/status`, { ...input, appointmentStatus: "no_show" })).statusCode, 400);
+    assert.equal((await request("PATCH", `/events/${eventId}/status`, { ...input, appointmentStatus: "bad" })).statusCode, 400);
+    assert.equal((await request("PATCH", `/events/${eventId}/status`, { ...input, appointmentStatus: "waiting", source: "whatsapp" })).statusCode, 400);
+    for (const id of ["guests", "allday"]) assert.equal((await request("PATCH", `/events/${id}/status`, { ...input, etag: fixture.records.get(id)!.etag, appointmentStatus: "confirmed" })).statusCode, 409);
+    assert.equal((await request("PATCH", "/events/missing/status", { ...input, appointmentStatus: "confirmed" })).statusCode, 404);
+    fixture.controls.failAfterUpdate = true;
+    assert.equal((await request("PATCH", `/events/${eventId}/status`, { ...input, appointmentStatus: "waiting" })).statusCode, 503);
+    assert.equal(JSON.parse(fixture.records.get(eventId)!.extendedProperties!.private![appointmentStateKey]).status, "waiting");
+    assert.equal((await request("PATCH", `/events/${eventId}/status`, { ...input, appointmentStatus: "confirmed" })).statusCode, 409);
+    const clear = await request("PATCH", `/events/${eventId}/status`, { ...input, etag: fixture.records.get(eventId)!.etag, appointmentStatus: null });
+    assert.equal(clear.statusCode, 200); assert.equal(clear.json().event.appointmentStatus, null);
+    assert.equal(clear.json().event.statusIssue, "missing");
+    assert.equal(fixture.records.get(eventId)!.extendedProperties!.private!.thirdParty, "preserve");
+  });
+  await t.test("reagendamento invalida confirmação, preserva notas e permite reabertura de falta", async () => {
+    const past = { ...data, startLocal: "2020-03-04T09:00", endLocal: "2020-03-04T10:00", ...await version(), requestId: randomUUID(), appointmentStatus: "confirmed" };
+    const created = await request("POST", "/events", past);
+    assert.equal(created.statusCode, 201);
+    const id = created.json().event.id;
+    const change = async (payload: object) => request("PATCH", `/events/${id}`, { ...data, startLocal: past.startLocal, endLocal: past.endLocal, ...await version(), etag: fixture.records.get(id)!.etag, ...payload });
+    const note = await change({ notes: "Notas alteradas" }); assert.equal(note.json().event.appointmentStatus, "confirmed");
+    assert.equal(note.json().event.statusUpdatedAt, created.json().event.statusUpdatedAt);
+    const move = await change({ startLocal: "2020-03-04T10:00", endLocal: "2020-03-04T11:00" });
+    assert.equal(move.statusCode, 200); assert.equal(move.json().event.appointmentStatus, "waiting");
+    const missed = await request("PATCH", `/events/${id}/status`, { ...await version(), etag: move.json().event.etag, appointmentStatus: "no_show" });
+    assert.equal(missed.statusCode, 200); assert.equal(missed.json().event.appointmentStatus, "no_show");
+    assert.equal((await change({})).statusCode, 400);
+    assert.equal((await change({ appointmentStatus: "waiting" })).statusCode, 200);
+    const cancelled = await request("PATCH", `/events/${id}/status`, { ...await version(), etag: fixture.records.get(id)!.etag, appointmentStatus: "cancelled" });
+    assert.equal(cancelled.statusCode, 200); assert.equal(cancelled.json().event.appointmentStatus, "cancelled");
+    assert.equal(fixture.records.get(id)!.transparency, "transparent");
+    fixture.records.delete(id);
+  });
+  await t.test("ocorrência é independente, mudança externa não classifica e hash legado continua recuperável", async () => {
+    const timing = { start: { dateTime: "2020-01-06T12:00:00Z", timeZone: "America/Sao_Paulo" }, end: { dateTime: "2020-01-06T13:00:00Z", timeZone: "America/Sao_Paulo" } };
+    const record = { ...timing, id: "instancea", etag: '"instance1"', recurringEventId: "series", extendedProperties: { private: { [appointmentStateKey]: appointmentState("instancea", "waiting", timing) } } };
+    fixture.records.set(record.id, record); fixture.records.set("instanceb", { ...record, id: "instanceb" });
+    const result = await request("PATCH", "/events/instancea/status", { ...await version(), etag: record.etag, appointmentStatus: "confirmed" });
+    assert.equal(result.statusCode, 200); assert.equal(fixture.records.get("instanceb")!.etag, '"instance1"');
+    const changed = fixture.records.get("instancea")!;
+    changed.start = { dateTime: "2020-01-06T11:00:00Z" };
+    const current = await version();
+    const query = new URLSearchParams({ from: "2020-01-06", to: "2020-01-07", connectionRevision: String(current.connectionRevision), connectionGeneration: current.connectionGeneration! });
+    const events = (await request("GET", `/events?${query}`)).json().items;
+    assert.equal(events.find((item: { id: string }) => item.id === "instancea").statusIssue, "schedule_changed");
+    assert.equal(events.find((item: { id: string }) => item.id === "instanceb").statusIssue, "event_mismatch");
+    fixture.records.delete("instancea"); fixture.records.delete("instanceb");
+    const requestId = randomUUID(); const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+    const id = digest(`${current.connectionGeneration}:${fixture.choice.id}:${requestId}`);
+    const body = { summary: data.title, description: data.notes, start: { dateTime: "2030-03-04T12:00:00.000Z", timeZone: fixture.choice.timeZone }, end: { dateTime: "2030-03-04T13:00:00.000Z", timeZone: fixture.choice.timeZone } };
+    fixture.records.set(id, { ...body, id, etag: '"legacy"', extendedProperties: { private: { draPayloadHash: digest(JSON.stringify(body)) } } });
+    const replay = await request("POST", "/events", { ...data, ...current, requestId });
+    assert.equal(replay.statusCode, 201); assert.equal(replay.json().event.appointmentStatus, null);
+    assert.equal((await request("POST", "/events", { ...data, ...current, requestId, appointmentStatus: "confirmed" })).statusCode, 409);
+    fixture.records.delete(id);
+  });
+  await t.test("cancelamento preserva histórico, libera horário e impede reativação conflitante", async () => {
     const etag = fixture.records.get(eventId)!.etag, before = fixture.records.size;
     assert.equal((await request("DELETE", `/events/${eventId}`, { ...await version(), etag, confirmCancellation: false })).statusCode, 400);
     assert.equal((await request("DELETE", `/events/${eventId}`, { ...await version(), etag, confirmCancellation: true })).statusCode, 200);
-    assert.equal(fixture.records.size, before - 1); assert.ok(!fixture.records.has(eventId));
+    assert.equal(fixture.records.size, before); assert.ok(fixture.records.has(eventId));
+    const cancelled = fixture.records.get(eventId)!;
+    assert.equal(cancelled.transparency, "transparent");
+    assert.equal(JSON.parse(cancelled.extendedProperties!.private![appointmentStateKey]).status, "cancelled");
+    const replacement = await request("POST", "/events", { ...data, startLocal: "2030-03-04T08:00", endLocal: "2030-03-04T09:00", ...await version(), requestId: randomUUID() });
+    assert.equal(replacement.statusCode, 201);
+    assert.equal((await request("PATCH", `/events/${eventId}/status`, { ...await version(), etag: cancelled.etag, appointmentStatus: "confirmed" })).statusCode, 409);
+    assert.equal(fixture.records.get(eventId)!.etag, cancelled.etag);
+    fixture.records.delete(replacement.json().event.id);
+    const reopened = await request("PATCH", `/events/${eventId}/status`, { ...await version(), etag: cancelled.etag, appointmentStatus: "confirmed" });
+    assert.equal(reopened.statusCode, 200); assert.equal(fixture.records.get(eventId)!.transparency, "opaque");
   });
   await t.test("acesso revogado sinaliza reconexão; reautorizar não altera eventos", async () => {
     fixture.controls.expired = true; assert.equal((await request("GET", "/calendars")).statusCode, 409); assert.equal((await status()).needsReconnect, true);

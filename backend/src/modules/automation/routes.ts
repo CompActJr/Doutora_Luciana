@@ -1,12 +1,45 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import type { AutomationContentResponse } from "@dra/contracts";
+import type { AutomationContentResponse, WhatsappReplyResponse } from "@dra/contracts";
 import type { AuthServices } from "../auth/routes.js";
+import { z } from "zod";
 import { snapshotFromJson } from "../content/versions.js";
+import { inService, respond } from "../ai/engine.js";
+import { createAiProvider } from "../ai/provider.js";
+import { AccessError } from "../users/service.js";
+import { isPaused, openHandoff, phoneKey, touchPaused } from "../handoffs/service.js";
+import { contentId } from "../content/validation.js";
+import { registerRuntimeRoutes } from "./runtime.js";
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
-export async function registerAutomationRoutes(app: FastifyInstance, { database, env }: Pick<AuthServices, "database" | "env">) {
+export function isAllowedNumber(list: string | undefined, from: string) {
+  if (!list) return false;
+  return list.split(",").map((item) => item.trim()).some((item) => phoneKey(item) === phoneKey(from));
+}
+
+const whatsappInput = z.object({
+  from: z.string().regex(/^\d{10,15}$/),
+  messageId: z.string().min(1).max(200),
+  // Nome que o paciente usa no WhatsApp; só identifica a conversa para a doutora.
+  name: z.string().max(200).transform((value) => value.replace(/[\p{C}\s]+/gu, " ").trim().slice(0, 60).trim()).optional(),
+  text: z.string().trim().max(4000).default(""),
+  media: z.enum(["audio", "image", "video", "document", "sticker"]).optional(),
+  history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(6000) })).max(12).default([]),
+}).strict().refine((input) => input.media || input.text.length > 0);
+
+// Decisão de 14/12/2026: por enquanto a IA não interpreta mídia; responde pedindo texto.
+export const mediaReplies = {
+  audio: "Não consigo escutar áudios. Por favor, envie sua mensagem por texto.",
+  image: "Não consigo ver imagens. Por favor, escreva por texto o que você precisa.",
+  sticker: "Não consigo ver figurinhas. Por favor, escreva por texto o que você precisa.",
+  video: "Não consigo assistir vídeos. Por favor, escreva por texto o que você precisa.",
+  document: "Não consigo abrir arquivos. Por favor, escreva por texto o que você precisa.",
+} as const;
+
+export async function registerAutomationRoutes(app: FastifyInstance, services: AuthServices) {
+  const {database,env,aiProvider}=services;
+  const provider = aiProvider ?? createAiProvider(env);
   const expected = env.N8N_SERVICE_TOKEN ? digest(env.N8N_SERVICE_TOKEN) : undefined;
   app.addHook("onRequest", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -31,8 +64,8 @@ export async function registerAutomationRoutes(app: FastifyInstance, { database,
       version: { id: release.version.id, number: release.version.number, fingerprint: release.version.fingerprint, createdAt: release.version.createdAt.toISOString() },
       content: {
         schemaVersion: 1,
-        responses: snapshot.responses.filter((item) => item.isActive && item.reviewStatus === "reviewed").map(({ id, title, category, questionExamples, answer, variations }) => ({ id, title, category, questionExamples, answer, variations })),
-        knowledge: snapshot.knowledge.filter((item) => item.isActive && item.reviewStatus === "reviewed").map(({ id, title, category, content }) => ({ id, title, category, content })),
+        responses: snapshot.responses.filter(inService).map(({ id, title, category, questionExamples, answer, variations }) => ({ id, title, category, questionExamples, answer, variations })),
+        knowledge: snapshot.knowledge.filter(inService).map(({ id, title, category, questionExamples = [], content }) => ({ id, title, category, questionExamples, content })),
         assistant: { displayName, introduction, tone, boundaries, handoffTriggers, handoffMessage, schedulingInstructions },
         behaviorRules: (snapshot.behaviorRules ?? []).filter(rule => rule.isActive).map(({ id, text, revision }) => ({ id, text, revision })),
       },
@@ -41,4 +74,53 @@ export async function registerAutomationRoutes(app: FastifyInstance, { database,
     request.log.info({ event: "automation.content.read", versionId: result.version.id, requestId: request.id }, "Consulta n8n à versão ativa");
     return result;
   });
+
+  // Teste provisório via Evolution (decisão de 14/12/2026). Fecha por padrão:
+  // sem lista de números, ninguém recebe resposta. Não registra texto nem telefone.
+  app.post("/whatsapp/reply", async (request, reply): Promise<WhatsappReplyResponse | typeof reply> => {
+    const parsed = whatsappInput.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ message: "Mensagem inválida." });
+    const input = parsed.data;
+    if (!isAllowedNumber(env.WHATSAPP_TEST_ALLOWED_NUMBERS, input.from)) return { action: "ignore" as const };
+    // A doutora assumiu: nenhuma resposta automática, nem para áudio ou imagem.
+    const paused = await touchPaused(database, input.from, env.APP_ORIGIN);
+    if (paused) return { action: "ignore", ...paused };
+    // Mídia: resposta fixa, sem IA e sem depender da versão ativa.
+    if (input.media) return { action: "reply" as const, text: mediaReplies[input.media], versionId: null };
+    if (!provider) return reply.code(503).send({ message: "Configure a conexão OpenAI no servidor." });
+    const release = await database.contentRelease.findUnique({ where: { id: "clinic" }, include: { version: true } });
+    if (!release) return reply.code(409).send({ message: "Nenhuma versão ativa no painel." });
+    const full = snapshotFromJson(release.version.snapshot);
+    if (!full.assistant) return reply.code(409).send({ message: "A versão ativa não possui configuração da assistente." });
+    // Mesma projeção da leitura n8n: só itens em uso.
+    const snapshot = { ...full,
+      responses: full.responses.filter(inService),
+      knowledge: full.knowledge.filter(inService) };
+    const messages = [...input.history.map(({ role, content }) => ({ role, content })), { role: "user" as const, content: input.text }];
+    try {
+      const answer = await respond(snapshot, messages, "openai", provider);
+      if (answer.handoff) {
+        const opened = await openHandoff(database, { from: input.from, name: input.name, reason: answer.handoff.reason }, env.APP_ORIGIN);
+        if (!opened) return { action: "ignore" };
+        request.log.info({ event: "automation.whatsapp.handoff", versionId: release.version.id, requestId: request.id }, "Conversa passada para a doutora");
+        return { action: "reply", text: answer.content, versionId: release.version.id, handoff: true, ...opened };
+      }
+      // Outra mensagem pode ter passado a conversa enquanto a IA escrevia esta.
+      if (await isPaused(database, input.from)) return { action: "ignore" };
+      request.log.info({ event: "automation.whatsapp.reply", versionId: release.version.id, requestId: request.id }, "Resposta WhatsApp de teste");
+      return { action: "reply", text: answer.content, versionId: release.version.id };
+    } catch (error) {
+      if (error instanceof AccessError) return reply.code(error.statusCode).send({ message: error.message });
+      throw error;
+    }
+  });
+
+  // O n8n confirma que o aviso saiu; sem confirmação, o painel mostra que não foi entregue.
+  app.post("/whatsapp/alerts/:id/sent", async (request, reply) => {
+    const parsed = contentId.safeParse(request.params);
+    if (!parsed.success) return reply.code(400).send({ message: "Aviso inválido." });
+    await database.whatsappHandoff.updateMany({ where: { id: parsed.data.id }, data: { alertSentAt: new Date() } });
+    return { success: true };
+  });
+  await registerRuntimeRoutes(app, services);
 }

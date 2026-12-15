@@ -25,7 +25,7 @@ const events: TimelineAppointment[] = [
   { id: "a", date: "2026-12-09", startMinute: 9 * 60, endMinute: 10 * 60 + 30, time: "09:00", name: "Pessoa fictícia A", procedure: "Avaliação", status: "confirmed" },
   { id: "b", date: "2026-12-09", startMinute: 9 * 60 + 30, endMinute: 11 * 60, time: "09:30", name: "Pessoa fictícia B", status: "waiting" },
 ];
-const statuses: Status[] = ["connected", "disconnected", "example", "yours", "confirmed", "waiting", "done"];
+const statuses: Status[] = ["connected", "disconnected", "example", "in_use", "confirmed", "waiting", "cancelled"];
 const periods = [{ value: "day", label: "Dia" }, { value: "week", label: "Semana" }, { value: "month", label: "Mês" }] as const;
 
 export function ComponentGallery() {
@@ -56,7 +56,7 @@ export function ComponentGallery() {
         <div className="flex flex-wrap gap-2">{statuses.map(status => <StatusBadge key={status} status={status} dot={status === "connected" || status === "disconnected"} />)}</div>
         <AppointmentItem time="17:30" name="Nome fictício bastante longo que deve quebrar linha sem esconder o acesso ao WhatsApp" procedure="Retorno" status="confirmed" phone="+5511999999999" />
         <AppointmentItem time="18:00" name="Pessoa sem telefone" status="waiting" />
-        <AppointmentItem time="18:30" name="Pessoa com telefone inválido" status="done" phone="não disponível" />
+        <AppointmentItem time="18:30" name="Pessoa com telefone inválido" status="cancelled" phone="não disponível" />
         <div className="rounded-field bg-chat p-3"><ChatBubble role="patient" time="18:40">Mensagem fictícia do paciente.</ChatBubble><ChatBubble role="assistant" time="18:41" selected={replySelected} onSelect={() => setReplySelected(value => !value)}>Resposta da assistente selecionável para ajuste.</ChatBubble></div>
       </AppCard>
       <AppCard className="gap-5">

@@ -1,6 +1,5 @@
-import { requireUser } from "@/lib/session";
 import { ResponseWorkspace } from "@/components/responses/response-workspace";
-export default async function ResponsesPage() {
-  await requireUser();
+
+export default function ResponsesPage() {
   return <ResponseWorkspace />;
 }

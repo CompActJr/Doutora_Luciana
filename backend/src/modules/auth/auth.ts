@@ -17,10 +17,9 @@ export function createAuth(database: ReturnType<typeof createDatabase>, env: Env
       minPasswordLength: 12, maxPasswordLength: 128,
       resetPasswordTokenExpiresIn: 30 * 60,
       revokeSessionsOnPasswordReset: true,
-      sendResetPassword: sendMail ? async ({ user, url }) => { await sendMail({ email: user.email, url }); } : undefined,
+      sendResetPassword: sendMail ? async ({ user, url }) => { const owner = await database.panelOwner.findUnique({ where: { id: "clinic" } }); if (owner?.userId === user.id) await sendMail({ email: user.email, url }); } : undefined,
     },
     user: { additionalFields: {
-      role: { type: ["admin", "editor"], defaultValue: "editor", input: false },
       disabled: { type: "boolean", defaultValue: false, input: false },
     } },
     session: {
@@ -42,8 +41,8 @@ export function createAuth(database: ReturnType<typeof createDatabase>, env: Env
       },
     },
     databaseHooks: { session: { create: { before: async (session) => {
-      const user = await database.user.findUnique({ where: { id: session.userId }, select: { disabled: true } });
-      if (!user || user.disabled) return false;
+      const user = await database.user.findUnique({ where: { id: session.userId }, select: { disabled: true, panelOwner: { select: { id: true } } } });
+      if (!user || user.disabled || !user.panelOwner) return false;
     } } } },
     // Erros de autenticação não devem escrever tokens, senhas ou endereços em logs.
     logger: { disabled: true },

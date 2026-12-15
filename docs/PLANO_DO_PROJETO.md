@@ -1,5 +1,16 @@
 # Dashboard da Dra. Luciana — arquitetura e primeira versão
 
+Atualização de 01/12/2026: dashboard passa a ser a entrada após login, reunindo conexões, calendário/compromissos e simulador. Ajustes por mensagem geram propostas OpenAI, revisadas antes de salvar nos rascunhos com histórico e controle de revisão; não há nova liberação para o n8n. A medição financeira real e o subworkflow de atendimento compartilhado continuam pendentes. A decisão visual vigente é marinho/dourado com lateral encostada e recolhível; referências claras e gestão de usuários abaixo são históricas. Ver [DASHBOARD.md](DASHBOARD.md).
+
+## Decisão vigente — uso exclusivo da doutora (23/11/2026)
+
+O painel tem uma única titular: a Dra. Luciana. Não haverá equipe com login, perfil de editor, convites, cadastro de outras pessoas ou gestão de usuários. Login, recuperação de senha e sessões continuam protegidos. A conta original, credenciais e conteúdos devem ser preservados; contas legadas não recebem acesso. A tabela interna `panelOwner` identifica a titular, sem administração dessa titularidade pela interface ou API.
+
+Não implementar uma aprovação/liberação adicional de conteúdo para o n8n separada da ativação de versão já existente. Na etapa 3, a automação deverá consumir a versão ativa do painel, mantendo identificação da versão utilizada. Rascunhos, histórico e restauração continuam disponíveis. Esta decisão não ativa integrações externas nem envio de WhatsApp, que permanecem pendentes.
+
+Referências antigas a admin/editor e administração de acessos são históricas e foram substituídas por esta decisão. Não reintroduzir essas funcionalidades ou a liberação adicional sem nova solicitação explícita do usuário.
+
+
 Data do planejamento: 07/11/2026.
 
 Status: infraestrutura e autenticação implementadas e etapa 1 validada localmente, incluindo conjunto Docker, SMTP com capturador de teste, persistência e restauração completa em ambiente separado. VPS, DNS/HTTPS público, SMTP externo e backup fora da máquina continuam pendentes. Evidências em [RESULTADOS_VALIDACAO_ETAPA_1.md](RESULTADOS_VALIDACAO_ETAPA_1.md), operação em [INFRAESTRUTURA.md](INFRAESTRUTURA.md) e autenticação em [AUTENTICACAO.md](AUTENTICACAO.md).
@@ -18,7 +29,7 @@ Prioridade atual, definida pelo usuário em 11/11/2026: **adiar a implementaçã
 
 Construir um painel em que a clínica possa **editar respostas, ajustar o comportamento da assistente, simular conversas e publicar alterações para o bot**, sem precisar reprogramar o workflow.
 
-O projeto atenderá exclusivamente à Dra. Luciana. A equipe poderá editar e simular; a doutora poderá publicar, restaurar versões e administrar acessos. O login será por e-mail e senha.
+O projeto atenderá exclusivamente à Dra. Luciana. A doutora será a única usuária, com acesso à edição, simulação e histórico de versões. O login será por e-mail e senha.
 
 A primeira entrega concentra-se nas respostas. A gestão do Google Agenda fica para uma etapa posterior. O contrato fundamenta essa prioridade ao prever atualização de mensagens e autonomia para alterar o comportamento da IA.
 
@@ -52,8 +63,8 @@ O n8n será hospedado na VPS, sem uso do n8n Cloud. A API oficial do WhatsApp e 
 
 - Preparar Docker Compose para desenvolvimento e produção, configurações por ambiente, versões fixadas e volumes persistentes.
 - Implementar migrations, verificações de saúde, reinício dos serviços e logs sem credenciais ou conteúdo clínico desnecessário.
-- Criar login, logout, recuperação de senha por SMTP e administração de usuários, sem cadastro público.
-- Aplicar permissões na API: `admin` para a doutora e `editor` para a equipe.
+- Criar login, logout, recuperação de senha por SMTP para a conta única da doutora, sem cadastro público ou gestão de outras pessoas.
+- Restringir todo o painel à conta única da doutora; sem gestão de pessoas ou perfis.
 - Usar cookies seguros, proteção das operações autenticadas e limitação de tentativas de login.
 - Separar credenciais de usuários das credenciais de comunicação entre API e n8n.
 - Configurar backups diários criptografados fora da VPS, incluindo banco, dados persistentes e a chave de criptografia do n8n.
@@ -81,11 +92,13 @@ No desktop, o editor terá lista de modelos, formulário e prévia da conversa. 
 
 As ações principais serão **Salvar rascunho**, **Simular** e **Publicar**. Variações geradas pela IA serão sugestões editáveis, sempre salvas como rascunho.
 
-A planilha é material inicial de referência, conforme esclarecimento do usuário em 11/11/2026; não haverá importador no painel. Respostas, informações da clínica e instruções são mantidas nos editores. Duração de consulta, cancelamento e informações conflitantes continuam dependentes de validação da doutora.
+A planilha é somente material inicial de referência, conforme esclarecimento de 11/11/2026 e reafirmação de 23/11/2026. Nós, responsáveis pela implantação, cadastraremos o conteúdo da doutora nos editores de Respostas, Base de conhecimento e Assistente com base nesse material. Não há requisito de importação, sincronização, conexão Google Sheets ou leitura da planilha pelo sistema/n8n. O painel/API será a fonte do conteúdo do atendimento. A planilha não é dependência externa nem pendência de integração. Duração de consulta, cancelamento e informações conflitantes continuam dependentes de validação da doutora.
 
 **Aceite:** navegação responsiva, formulários acessíveis, conteúdo persistido e estados claros de carregamento, erro e alterações não salvas. Antes da integração real, qualquer simulação demonstrativa será identificada, e a publicação para o WhatsApp ficará desabilitada.
 
 ### Etapa 3 — Integração real com n8n e WhatsApp
+
+Incremento de 23/11/2026: implementados autenticação exclusiva de serviço e `GET /api/v1/automation/content` para a versão ativa já existente. Workflow manual de teste separado dos oito recebidos, com credencial privada no n8n. A resposta compartilhada com o simulador, adaptação do atendimento e homologação externa continuam pendentes. Evidências e operação em [INTEGRACAO_N8N.md](INTEGRACAO_N8N.md).
 
 Preparação retomada por solicitação do usuário em **13/11/2026**: exportação da equipe recebida e analisada; oito cópias revisadas, inativas e bloqueadas, acrescentadas ao repositório e ao n8n local. Não há integração funcional com o painel ou atendimento ativado. Diagnóstico e sequência em [INTEGRACAO_N8N.md](INTEGRACAO_N8N.md). A agenda manual continua independente; as ferramentas automáticas recebidas exigem revisão e validação próprias.
 

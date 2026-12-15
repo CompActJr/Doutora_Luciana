@@ -1,5 +1,149 @@
 # Agenda de consultas — integração Google Agenda
 
+## Agendamento pela assistente — 15/12/2026
+
+Implementado no pacote completo local autorizado pelo usuário. Usa exclusivamente
+a agenda selecionada aqui, com fuso/revisão/geração atuais, confirmação explícita
+e status privados existentes. O editor também permite vincular/remover WhatsApp de
+consultas manuais. Operação, regras e testes em
+[N8N_COMPLETO_AGENDAMENTO.md](N8N_COMPLETO_AGENDAMENTO.md). Menções abaixo a agenda
+somente manual descrevem etapas anteriores. Não há ativação para pacientes.
+
+## Revisão de situações e cores — 15/12/2026
+
+Decisão posterior do usuário: retirar **Concluídas**. As opções vigentes são
+**Confirmadas** (verde), **Aguardando confirmação** (amarelo), **Cancelados**
+(vermelho), **Não compareceu** (roxo) e **Sem status** (cinza). A paleta é
+compartilhada pelos filtros, contagens, selos, barras, grade e Início. O contador
+tem espaço e superfície próprios; não fica colado ao rótulo.
+
+Cancelamento agora é administrativo: o evento permanece na agenda e recebe
+`appointmentStatus: cancelled` na propriedade privada, junto de
+`transparency: transparent`. Assim fica filtrável e libera o horário sem excluir
+o registro. O campo de disponibilidade é documentado na
+[referência oficial de eventos Google](https://developers.google.com/workspace/calendar/api/v3/reference/events#resource).
+O Google continua sendo a fonte dos eventos, sem cópia local ou nova migration.
+
+`DELETE /events/:id`, já usado pelo botão Cancelar consulta, agora faz esse PATCH
+com confirmação/etag e retorna `{ success: true, event }`. O seletor de situação
+também permite cancelar, com confirmação explícita na interface. Não remover
+eventos reais para implementar esse estado. O servidor não altera o `status`
+nativo para `cancelled`, pois isso eliminaria o evento da listagem corrente.
+
+Reativar uma cancelada (inclusive limpar para Sem status) verifica sobreposição
+e volta a marcar o horário como ocupado. Se outra consulta ocupar o intervalo,
+retorna 409 e preserva o cancelamento. Editar/reagendar uma consulta que permanece
+cancelada não bloqueia horários. Mudanças externas de horário não reabrem um
+cancelamento; é necessária ação explícita no painel. Outras classificações seguem
+a validação de horário existente. Falta continua disponível somente após o início.
+
+Registros legados `done` não são transformados em cancelados: o metadado original
+permanece intacto em leitura e a projeção mostra Sem status para revisão manual.
+Eventos excluídos anteriormente pelo Google ou pela implementação antiga não são
+recuperados automaticamente. Esta seção substitui as regras de conclusão e
+exclusão abaixo, que descrevem o primeiro incremento.
+
+Validação desta revisão: typecheck e lint aprovados, 22 testes unitários do
+backend e integração com 100 aprovados, zero falhas e dois pulados. Navegador:
+10 verificações aprovadas em 320–1440px, incluindo cancelamento preservado,
+reativação com conflito, filtros e contagens; contraste em 576 combinações
+renderizadas. Imagem móvel conferida visualmente. Provedor Google fictício e
+banco isolado; disponibilidade no Google real ainda depende de aceite. Sem build.
+
+## Status administrativos e filtros — 15/12/2026
+
+A agenda permite registrar manualmente **Aguardando confirmação**, **Confirmada**,
+**Concluída**, **Não compareceu** e limpar a classificação para **Sem status**.
+Novas consultas começam aguardando, com opção explícita de confirmação no
+formulário. Eventos antigos e externos não são classificados ao carregar.
+O estado técnico `confirmed` do Google e o horário passado não comprovam
+confirmação do paciente, realização ou falta.
+
+O estado é um JSON versionado na propriedade privada `draAppointmentState` do
+evento Google. Contém hash do ID da ocorrência, início/fim, estado, última
+alteração e origem `panel`; não contém dados clínicos ou telefone. Não há nova
+tabela, migration, credencial ou escopo OAuth. O hash de criação `draPayloadHash`
+e propriedades de terceiros são preservados. Apenas a última situação é mantida;
+isso não é auditoria imutável nem histórico de canceladas.
+
+- `GET /events` projeta `appointmentStatus`, `statusUpdatedAt`, `statusSource` e
+  `statusIssue`; nunca grava para classificar eventos antigos.
+- `POST /events` aceita `appointmentStatus` inicial opcional (`waiting`/`confirmed`),
+  com padrão `waiting`. A idempotência inclui o estado inicial e aceita recuperação
+  de pedidos legados omitindo esse campo, sem alterar a classificação recuperada.
+- `PATCH /events/:id` aceita o estado opcional, inclusive `null` para limpeza,
+  junto com os campos administrativos. Notas/título preservam o estado anterior.
+- `PATCH /events/:id/status` muda só a situação, com etag e revisão/geração de
+  conexão; não exige reescrever horário nem passa pela checagem de sobreposição.
+- Conclusão/falta só podem ser registradas após o início. Reagendar uma confirmada
+  volta a aguardando, salvo confirmação explícita do novo horário. Concluídas e
+  faltas precisam de correção para estado aberto ou sem status antes de reagendar.
+- Alterar o horário diretamente no Google torna a classificação obsoleta na
+  projeção; mostrar Sem status e pedir revisão. O estado é individual por
+  ocorrência; não se aplica à série inteira.
+- Tipos de evento que já eram somente leitura permanecem assim. Cancelamento
+  continua removendo o evento, com confirmação e etag, sem virar conclusão/falta.
+
+Filtros de desktop e celular incluem todas as categorias por padrão. Contagens
+consideram IDs únicos no período principal, antes do filtro; o mini calendário
+mostra o total por dia. Grade, mês e lista móvel usam a mesma seleção. O Início
+exibe o mesmo estado. Mutações invalidam o cache; uma consulta anterior ainda em
+andamento é descartada e refeita para não reverter visualmente o estado salvo.
+Outras abas e alterações externas seguem a atualização existente por atividade
+ou ação manual, sem promessa de sincronização instantânea.
+
+WhatsApp não altera esses estados nesta entrega. As linhas `Status:` dos exports
+legados não são interpretadas automaticamente. Plano, contratos, alternativas e
+critérios de aceite: [PLANO_STATUS_CONSULTAS.md](PLANO_STATUS_CONSULTAS.md).
+
+### Evidências locais — 15/12/2026
+
+- `corepack pnpm run typecheck` e lint do frontend: aprovados após as alterações.
+- `corepack pnpm test`: um teste de ambiente e 20 testes do backend aprovados,
+  incluindo seis novos testes de domínio/adaptador de status.
+- `corepack pnpm run test:integration`: **104 testes, 102 aprovados, zero falhas,
+  dois pulados** (SMTP e n8n reais). A agenda inclui quatro novos agrupamentos
+  cobrindo persistência, propriedades de terceiros/hash, status isolado em horário
+  sobreposto, validações, timeout após escrita, transições, recorrência e hash legado.
+- Navegador com Google fictício, conta/banco temporários e Next/Webpack:
+  **10 verificações direcionadas aprovadas**, com
+  `TEST_APPOINTMENT_STATUS_ONLY=true` e
+  `corepack pnpm --filter @dra/frontend test -- --calendar`. Esse modo repete os
+  novos estados, persistência/recarga, filtros e contagens de período, 320–1440px,
+  correções, falta/conclusão, reagendamento, conflito, resposta antiga do cache,
+  Início, contraste, OAuth e desconexão. Não é a suíte completa de todas as áreas.
+- Os sete cenários existentes da agenda também passaram na execução anterior,
+  antes da interrupção no novo teste do seletor. A rodada identificou um rótulo
+  acessível que incorporava as opções do select; corrigido com nome explícito.
+  O teste de duas abas agora prepara a edição local antes de abrir a segunda aba,
+  verificando preservação de dados realmente alterados, inclusive diante de reload
+  no ambiente de desenvolvimento. Houve uma primeira falha de inicialização do
+  servidor isolado; o runner passou a expor diagnóstico de startup com segredos
+  removidos, em vez de aguardar silenciosamente todo o timeout.
+- Contraste: cinco situações medidas em desktop/celular; a varredura adicional da
+  agenda conectada, editor e Início aprovou **576 combinações renderizadas**.
+- Evidências ignoradas pelo Git: `frontend/.next/rebrand-stage10/calendar-results.json`,
+  `frontend/.next/rebrand-stage7/agenda-status-320.png`,
+  `frontend/.next/rebrand-stage7/inicio-status-1440.png` e resultados em
+  `frontend/.next/contrast-review/`. Capturas de status inspecionadas visualmente.
+- Ambiente de desenvolvimento: backend reiniciado para carregar as novas rotas,
+  sem build. Saúde/prontidão em 8090 responderam 200; a nova rota de status
+  respondeu 401 sem sessão. Não houve classificação de eventos reais ou alteração
+  dos dados existentes da doutora.
+
+Nenhum build, nova migration ou envio WhatsApp. A persistência foi comprovada no
+provedor fictício da API, não em uma agenda Google real. Aceite com eventos
+fictícios em uma agenda de teste real permanece pendente.
+
+## Decisão vigente — uso exclusivo da doutora (23/11/2026)
+
+O painel tem uma única titular: a Dra. Luciana. Não haverá equipe com login, perfil de editor, convites, cadastro de outras pessoas ou gestão de usuários. Login, recuperação de senha e sessões continuam protegidos. A conta original, credenciais e conteúdos devem ser preservados; contas legadas não recebem acesso. A tabela interna `panelOwner` identifica a titular, sem administração dessa titularidade pela interface ou API.
+
+Não implementar uma aprovação/liberação adicional de conteúdo para o n8n separada da ativação de versão já existente. Na etapa 3, a automação deverá consumir a versão ativa do painel, mantendo identificação da versão utilizada. Rascunhos, histórico e restauração continuam disponíveis. Esta decisão não ativa integrações externas nem envio de WhatsApp, que permanecem pendentes.
+
+Referências antigas a admin/editor e administração de acessos são históricas e foram substituídas por esta decisão. Não reintroduzir essas funcionalidades ou a liberação adicional sem nova solicitação explícita do usuário.
+
+
 Data: 11/11/2026. Por solicitação do usuário, esta entrega foi **antecipada à etapa 3 de WhatsApp/n8n**, que permanece adiada e pendente. Não depende de OpenAI ou n8n para funcionar.
 
 ## O que foi implementado

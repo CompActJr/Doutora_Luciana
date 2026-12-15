@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const calendarMode = process.argv.includes("--calendar");
+const dashboardMode = process.argv.includes("--dashboard");
 const designMode = process.argv.includes("--design");
 const require = createRequire(process.env.PLAYWRIGHT_PACKAGE_JSON || import.meta.url);
 let chromium;
@@ -22,7 +23,7 @@ const databaseName = `dra_auth_test_ui_${randomUUID().replaceAll("-", "")}`;
 connection.pathname = `/${databaseName}`;
 const env = { ...process.env, NODE_ENV: "test", DATABASE_URL: connection.toString(), BETTER_AUTH_SECRET: randomBytes(32).toString("hex"), APP_ORIGIN: "http://localhost:3100", API_INTERNAL_URL: "http://127.0.0.1:3101", HOST: "127.0.0.1", PORT: "3101", SMTP_HOST: "", SMTP_FROM: "", SMTP_USER: "", SMTP_PASSWORD: "", OPENAI_API_KEY: "", OPENAI_MODEL: "" };
 // Configuração fictícia só no servidor de ensaio, nunca no ambiente de desenvolvimento.
-Object.assign(env, { TEST_CALENDAR_BROWSER: calendarMode ? "true" : "false", GOOGLE_CALENDAR_CLIENT_ID: calendarMode ? "fixture-client" : "", GOOGLE_CALENDAR_CLIENT_SECRET: calendarMode ? "fixture-secret" : "", GOOGLE_CALENDAR_TOKEN_KEY: calendarMode ? randomBytes(32).toString("hex") : "" });
+Object.assign(env, { TEST_CALENDAR_BROWSER: calendarMode || dashboardMode ? "true" : "false", GOOGLE_CALENDAR_CLIENT_ID: calendarMode || dashboardMode ? "fixture-client" : "", GOOGLE_CALENDAR_CLIENT_SECRET: calendarMode || dashboardMode ? "fixture-secret" : "", GOOGLE_CALENDAR_TOKEN_KEY: calendarMode || dashboardMode ? randomBytes(32).toString("hex") : "" });
 const compose = ["compose", "--env-file", ".env", "-f", "compose.yaml", "-f", "compose.dev.yaml"];
 const docker = (args) => execFileSync("docker", [...compose, ...args], { cwd: root, stdio: "pipe", windowsHide: true });
 let database, backend, frontend, browser, page, created = false;
@@ -48,7 +49,7 @@ try {
   execFileSync(process.execPath, [path.join(root, "backend/node_modules/prisma/build/index.js"), "migrate", "deploy"], { cwd: path.join(root, "backend"), env, stdio: "pipe", windowsHide: true });
   database = createDatabase(env.DATABASE_URL);
   const password = randomBytes(24).toString("hex");
-  for (const role of ["admin", "editor"]) await createUser(database, { name: `Pessoa fictícia ${role}`, email: `browser-${role}@example.invalid`, password, role });
+  await createUser(database, { name: "Doutora fictícia", email: "browser-admin@example.invalid", password });
   const template = await database.responseTemplate.create({ data: { title: "Primeira consulta fictícia", category: "Teste", questionExamples: ["Como funciona a primeira consulta?"], answer: "A consulta fictícia começa com uma conversa.", reviewStatus: "reviewed" } });
   await database.knowledgeEntry.create({ data: { title: "Clínica fictícia", category: "Teste", content: "Dados exclusivamente fictícios.", reviewStatus: "reviewed" } });
   await database.assistantSettings.create({ data: { id: "clinic", displayName: "Assistente fictícia", introduction: "Olá!", tone: "Acolhedor", boundaries: "Sem diagnósticos", handoffTriggers: ["quero ajuda humana"], handoffMessage: "Procure a equipe fictícia.", schedulingInstructions: "Sem prometer horários." } });
@@ -61,17 +62,20 @@ try {
   page = await context.newPage();
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (message) => { if (message.type() === "error" && /Encountered two children|hydration|In HTML,|Cannot update a component/i.test(message.text())) errors.push(message.text()); });
-  context.on("request", (request) => { const url = new URL(request.url()); if (["http:", "https:"].includes(url.protocol) && !["localhost", "127.0.0.1"].includes(url.hostname) && !(calendarMode && url.hostname === "accounts.google.com")) external.push(url.origin); });
-  async function login(role) { await page.goto("http://localhost:3100/login"); await page.getByLabel("E-mail", { exact: true }).fill(`browser-${role}@example.invalid`); await page.getByLabel("Senha", { exact: true }).fill(password); await page.getByRole("button", { name: "Entrar", exact: true }).click(); await page.waitForURL("**/respostas"); }
+  context.on("request", (request) => { const url = new URL(request.url()); if (["http:", "https:"].includes(url.protocol) && !["localhost", "127.0.0.1"].includes(url.hostname) && !((calendarMode || dashboardMode) && url.hostname === "accounts.google.com")) external.push(url.origin); });
+  async function login(role) { await page.goto("http://localhost:3100/login"); await page.getByLabel("E-mail", { exact: true }).fill(`browser-${role}@example.invalid`); await page.getByLabel("Senha", { exact: true }).fill(password); await page.getByRole("button", { name: "Entrar", exact: true }).click(); await page.waitForURL("**/dashboard"); if (!dashboardMode) await page.goto("http://localhost:3100/respostas"); }
   async function navigate(name, pathname) {
     if (page.viewportSize().width <= 900 && (pathname.startsWith("/configuracoes") || pathname === "/agenda")) {
       await page.getByRole("link", { name: "Mais", exact: true }).click(); await page.waitForURL("**/mais");
     } else if (page.viewportSize().width > 900 && pathname.startsWith("/configuracoes")) {
-      const settings = page.locator(".nav-settings"); if (!(await settings.evaluate((el) => el.open))) await settings.locator("summary").click();
+      const settings = page.locator(".nav-settings"); if (await settings.count() && !(await settings.evaluate((el) => el.open))) await settings.locator("summary").click();
     }
     await page.getByRole("link", { name, exact: true }).first().click(); await page.waitForURL(`**${pathname}`);
   }
-  if (calendarMode) {
+  if (dashboardMode) {
+    const { runDashboardBrowserChecks } = await import("./testing/dashboard-browser-checks.mjs");
+    await runDashboardBrowserChecks({ page, context, database, root, login, pass });
+  } else if (calendarMode) {
     const { runCalendarBrowserChecks } = await import("./testing/calendar-browser-checks.mjs");
     await runCalendarBrowserChecks({ page, context, database, root, login, pass });
   } else if (designMode) {
@@ -121,16 +125,17 @@ try {
   await page.setViewportSize({ width: 1536, height: 1050 }); await page.screenshot({ path: path.join(directory, "versions-desktop.png"), fullPage: true }); pass("Ativação bloqueada para conteúdo pendente de revisão");
   await navigate("Simulador", "/simulador"); await page.waitForFunction(() => [...document.querySelectorAll('.content-form select')].length === 2 && [...document.querySelectorAll('.content-form select')].every((element) => !element.disabled)); await page.getByLabel("Conteúdo para testar").focus(); await page.keyboard.press("Tab"); assert.equal(await page.evaluate(() => document.activeElement.closest("label")?.textContent?.includes("Tipo de simulação")), true);
   await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: path.join(directory, "simulator-mobile.png"), fullPage: true }); pass("Campos do simulador acessíveis por teclado e capturas desktop/celular");
-  await page.getByRole("link", { name: "Mais", exact: true }).click(); await page.waitForURL("**/mais"); await page.getByRole("button", { name: "Sair", exact: true }).click(); await page.waitForURL("**/login"); await login("editor");
+  await page.getByRole("link", { name: "Mais", exact: true }).click(); await page.waitForURL("**/mais"); await page.getByRole("button", { name: "Sair", exact: true }).click(); await page.waitForURL("**/login"); await login("admin");
   assert.equal(await page.getByRole("link", { name: "Usuários e acessos" }).count(), 0);
-  await navigate("Versões e histórico", "/configuracoes/versoes"); await page.getByText("Somente a administradora pode ativar ou restaurar.", { exact: false }).waitFor(); assert.equal(await page.getByRole("button", { name: "Criar e ativar versão interna" }).count(), 0);
-  await navigate("Simulador", "/simulador"); await page.getByText("Nenhuma conversa de teste.", { exact: true }).waitFor(); await page.getByRole("button", { name: "Iniciar conversa", exact: true }).click(); await page.getByLabel("Mensagem de teste").waitFor(); pass("Editor consulta versões e simula sem acesso administrativo ou conversas alheias");
+  await navigate("Versões e histórico", "/configuracoes/versoes");
+  await page.getByRole("button", { name: "Criar e ativar versão interna" }).waitFor();
+  pass("Conta única acessa versões sem gestão de outras pessoas");
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   for (const button of await page.getByRole("button", { name: "Publicar no WhatsApp", exact: true }).all()) assert.equal(await button.isDisabled(), true);
   pass("Sem erros JavaScript nem requisições externas no navegador; nenhum envio real");
   }
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log(JSON.stringify({ passed: checks.length, checks, screenshots: calendarMode ? "backups/validation/calendar" : designMode ? "backups/validation/design" : "backups/validation/stage2-final", provider: "fixture local, nenhuma chamada OpenAI ou Google real" }, null, 2));
+  console.log(JSON.stringify({ passed: checks.length, checks, screenshots: dashboardMode ? "backups/validation/dashboard" : calendarMode ? "backups/validation/calendar" : designMode ? "backups/validation/design" : "backups/validation/stage2-final", provider: "fixture local, nenhuma chamada OpenAI ou Google real" }, null, 2));
 } catch (error) {
   if (page) { const dir = path.join(root, "backups/validation/stage2-final"); await mkdir(dir, { recursive: true }); await page.screenshot({ path: path.join(dir, "failure.png"), fullPage: true }).catch(() => {}); }
   console.error(error instanceof Error ? error.message : "Falha no ensaio de navegador."); process.exitCode = 1;

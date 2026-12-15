@@ -1,5 +1,51 @@
 # Etapa 2 — Base de conhecimento e Assistente
 
+## Como a IA usa cada aba — 15/12/2026
+
+Estado atual; prevalece sobre os trechos históricos abaixo (cinco etapas, equipe, salvar como rascunho).
+
+| Aba | Papel na resposta | Quando entra |
+|---|---|---|
+| O que ela sabe (`/respostas`) | Assuntos: perguntas do paciente e o texto que a IA usa | Em cada mensagem, só os que estão em uso |
+| Assistente | Comportamento: apresentação, tom, limites, regras, agendamento e encaminhamento | Em toda mensagem |
+
+- Campos de um assunto: título (3–120), perguntas (até 20), texto (até 12000), como usar, **Usar no atendimento** e, em Mais opções, categoria e outras formas de dizer.
+- **Como usar:** `knowledge` = usar como informação (a IA responde com as próprias palavras); `response` = responder quase com estas palavras.
+- **Usar no atendimento** é o único controle. Salvar ligado coloca em uso na hora, em uma nova versão; desligado, o texto fica guardado. Cópias nascem fora de uso. Um exemplo em uso perde a marca `[EXEMPLO]`.
+- "Pacientes costumam perguntar" sugere assuntos que faltam (`frontend/src/components/responses/topics.ts`). Só preenche título e perguntas; não cadastra nada nem traz texto pronto.
+- O que vai para a IA (`backend/src/modules/ai/engine.ts`): `assuntos`, com `assunto`, `como_o_paciente_pergunta`, `como_usar`, `texto` e `outras_formas_de_dizer`, e `conversa`, com até 12 mensagens. Enquanto os assuntos em uso somarem até 12 mil caracteres, vão todos, com os mais parecidos primeiro; acima disso, só os cinco mais parecidos. A busca compara palavras, não significado.
+- Versões antigas continuam legíveis: nelas, em uso = ativo **e** Revisado.
+- Migration `20261215000100_unified_content`: copia `knowledge_entry` para `response_template` com os mesmos IDs, sem apagar a origem. Aplicada no desenvolvimento em 15/12/2026, após cópia de segurança em `backups/local/`.
+- Validação local em 15/12/2026, sem chamadas reais de IA: 100 testes de integração aprovados (2 pulados) e 57 verificações de navegador. A suíte de navegador terminou com erro só por uma diferença de `caret-color` criada pela captura de tela do Playwright; o runner passou a ignorar esse caso, ainda sem nova rodada completa.
+- Docker de desenvolvimento: ao mudar dependências, atualizar também os volumes `frontend_pnpm_*`; em 15/12/2026 a tela em 8090 respondia 500 por pacotes ausentes.
+- Prompt único em `backend/src/modules/ai/instructions.ts`, com seções fixas na mesma ordem. As regras de segurança do sistema não são editáveis e valem acima dos textos da doutora.
+- `POST /api/v1/assistant-settings/preview` recebe os campos do formulário e devolve `{ instructions }`, com as regras ativas. Exige sessão da doutora; não grava nem chama IA.
+- Tela em quatro etapas: **Apresentação e tom**, **Limites e regras**, **Agendamento e doutora**, **Conferir**. "Usar texto recomendado" e "Preencher com o modelo recomendado" só alteram o formulário; passam a valer ao salvar. Textos `[EXEMPLO]` são sinalizados.
+- A doutora atende sozinha. O encaminhamento usa o texto salvo; pedido para falar com uma pessoa ou gatilho de uma palavra (ex.: "urgência") encaminha sem depender da IA. Aviso e pausa: ver "Conversas" abaixo.
+
+## Conversas: aviso e pausa — 15/12/2026
+
+Aba `/conversas`, terceira de Atendimento.
+
+1. A assistente decide passar a conversa: palavra cadastrada ou pedido por uma pessoa (sem IA), ou situação reconhecida pela IA no campo `passar_para_doutora`. Repetir a mensagem de encaminhamento sem marcar o campo também conta.
+2. O paciente recebe a mensagem escrita pela doutora e a assistente para de responder **só esse número** (com ou sem o 9º dígito), inclusive áudio e imagem. Uma resposta que a IA ainda estivesse escrevendo é descartada.
+3. A doutora é avisada por uma faixa em todas as telas do painel (atualizada a cada minuto com o painel em uso) e, se cadastrar o número pessoal na aba, por WhatsApp. O aviso leva só nome e final do número; o motivo fica no painel.
+4. Se o paciente insistir e ela não tiver devolvido, há um lembrete no máximo a cada 12 horas. Sem confirmação de envio, nova tentativa após 5 minutos, na próxima mensagem dele; o painel mostra que o envio não foi confirmado.
+5. **Devolver para a assistente** apaga o registro. A conversa seguinte começa sem o histórico anterior.
+
+Tabelas: `whatsapp_handoff` (nome, número, motivo, horários; nenhum texto de mensagem) e `handoff_alert` (número da doutora), migration `20261215000200_whatsapp_handoff`. API: `GET /api/v1/handoffs`, `POST /api/v1/handoffs/:id/release`, `PUT /api/v1/handoffs/alert`, só com sessão da doutora. O motivo é sempre uma frase cadastrada ou um texto fixo, nunca o que o paciente escreveu. O simulador mostra onde a conversa passaria, sem criar pausa.
+
+Limites: não há retomada automática; a doutora responder direto pelo celular, sem encaminhamento, não pausa a assistente; se a IA falhar, o paciente fica sem resposta e não há aviso.
+
+## Decisão vigente — uso exclusivo da doutora (23/11/2026)
+
+O painel tem uma única titular: a Dra. Luciana. Não haverá equipe com login, perfil de editor, convites, cadastro de outras pessoas ou gestão de usuários. Login, recuperação de senha e sessões continuam protegidos. A conta original, credenciais e conteúdos devem ser preservados; contas legadas não recebem acesso. A tabela interna `panelOwner` identifica a titular, sem administração dessa titularidade pela interface ou API.
+
+Não implementar uma aprovação/liberação adicional de conteúdo para o n8n separada da ativação de versão já existente. Na etapa 3, a automação deverá consumir a versão ativa do painel, mantendo identificação da versão utilizada. Rascunhos, histórico e restauração continuam disponíveis. Esta decisão não ativa integrações externas nem envio de WhatsApp, que permanecem pendentes.
+
+Referências antigas a admin/editor e administração de acessos são históricas e foram substituídas por esta decisão. Não reintroduzir essas funcionalidades ou a liberação adicional sem nova solicitação explícita do usuário.
+
+
 Data: 11/11/2026. Segundo incremento da sequência em [ETAPA_2_CONTEUDO.md](ETAPA_2_CONTEUDO.md). O aceite integral da etapa 2 e as pendências externas da etapa 1 continuam abertos.
 
 Atualização posterior: versões, simulador e adaptador OpenAI implementados em [VERSOES_SIMULADOR_IA.md](VERSOES_SIMULADOR_IA.md). As referências a funcionalidades futuras abaixo descrevem o estado deste segundo incremento. Importador da planilha foi retirado do escopo por esclarecimento do usuário; a planilha era referência inicial, e não requisito de importação.
@@ -8,7 +54,7 @@ Atualização posterior: versões, simulador e adaptador OpenAI implementados em
 
 ### Base de conhecimento — `/conhecimento`
 
-Admin e editor podem criar, consultar, buscar, categorizar, revisar, editar, desativar e reativar informações da clínica. A listagem tem filtros por categoria, atividade e revisão, com paginação de 20 itens. Busca por título, categoria e conteúdo sem distinguir maiúsculas/minúsculas. Categorias são textos dos próprios registros, com sugestões de valores existentes.
+Admin e editor podem criar, consultar, buscar, categorizar, revisar, editar, desativar e reativar informações da clínica. A listagem tem filtros por categoria, atividade e revisão, com paginação de 20 itens. Busca por título, categoria e conteúdo sem distinguir maiúsculas/minúsculas. Categorias são textos dos próprios registros. Nos editores de conhecimento e de respostas, o campo é uma lista (`CategoryPicker`) com as categorias existentes e a opção **Nova categoria**; a categoria criada passa a existir ao salvar o item, e um nome igual a outro (sem distinguir maiúsculas ou acentos) reaproveita o existente.
 
 Campos: título (3–120 caracteres), categoria (1–80), conteúdo (1–12000) e revisão (`draft`, `needs_review`, `reviewed`). Listagem não inclui o corpo completo; o detalhe exige a mesma sessão autenticada. Desativar mantém o texto. Alterações de conteúdo voltam a rascunho, salvo uma escolha explícita de revisão ao salvar.
 

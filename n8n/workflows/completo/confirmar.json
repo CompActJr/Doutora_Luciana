@@ -1,0 +1,69 @@
+{
+  "id": "draTool2828ec2c3",
+  "name": "[PAINEL TESTE] Confirmar presença",
+  "active": false,
+  "nodes": [
+    {
+      "id": "97244f117fca3821e71d0c12bbc654cd",
+      "name": "Contexto da mensagem",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "d59898439dd9f59da0ad5c4e547e1f86",
+      "name": "Preparar pelo painel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://backend:3001/api/v1/automation/whatsapp/tool",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $json.id, decision: { action: 'confirm', date: $json.date || '', start: $json.start || '', eventId: $json.eventId || '', name: $json.name || '' } }) }}",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Contexto da mensagem": {
+      "main": [
+        [
+          {
+            "node": "Preparar pelo painel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": false,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "executionTimeout": 300
+  },
+  "pinData": {},
+  "tags": []
+}

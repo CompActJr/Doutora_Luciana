@@ -7,7 +7,7 @@ import { createAuth } from "../../src/modules/auth/auth.js";
 import { createResetMailer } from "../../src/modules/auth/mail.js";
 import { readEnvironment } from "../../src/config/env.js";
 import { createDatabase } from "../../src/plugins/database.js";
-import { createUser } from "../../src/modules/users/service.js";
+import { createTestOwner } from "../fixtures/owner.js";
 
 test("recuperação realmente transmitida por SMTP com STARTTLS e certificado validado", { skip: !process.env.TEST_SMTP_API }, async (t) => {
   assert.notEqual(process.env.NODE_TLS_REJECT_UNAUTHORIZED, "0", "O teste não permite desabilitar a validação TLS.");
@@ -30,7 +30,7 @@ test("recuperação realmente transmitida por SMTP com STARTTLS e certificado va
   const app = createApp({ logger: false, checkDatabase: async () => {}, authServices: { auth, database, env, resetEmailEnabled: true } });
   t.after(async () => { await app.close(); await database.$disconnect(); });
   const email = "smtp-validation@example.invalid";
-  await createUser(database, { email, name: "Teste SMTP", password: "Senha-inicial-somente-teste!", role: "editor" });
+  await createTestOwner(database, { email, name: "Teste SMTP", password: "Senha-inicial-somente-teste!" });
   const post = (path: string, body: object) => app.inject({ method: "POST", url: `/api/v1/auth/${path}`, payload: body,
     headers: { origin: env.APP_ORIGIN }, remoteAddress: "198.51.100.240" });
   const requested = await post("request-password-reset", { email, redirectTo: `${env.APP_ORIGIN}/redefinir-senha` });

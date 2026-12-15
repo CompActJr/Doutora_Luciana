@@ -14,3 +14,6 @@ backend/src/generated/
 backups/
 *.log
 .DS_Store
+
+# Design (não versionar)
+/docs/design/

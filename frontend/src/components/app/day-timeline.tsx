@@ -4,17 +4,17 @@ import type { CSSProperties } from "react";
 import { WhatsAppLink, whatsappHref } from "./whatsapp-link";
 import type { AppointmentStatus } from "./appointment-item";
 import { cn } from "@/lib/utils";
+import { appointmentStatusLabels, appointmentStatusStyles } from "@/lib/appointment-status";
 
 export type TimelineAppointment = {
   id: string; date: string; startMinute: number; endMinute: number;
-  time: string; name: string; procedure?: string; status?: AppointmentStatus; phone?: string | null;
+  time: string; name: string; procedure?: string; status?: AppointmentStatus | null; phone?: string | null;
 };
-const surfaces = { confirmed: "bg-navy-900 text-white", waiting: "border-l-[3px] border-gold-500 bg-gold-50 text-ink", done: "bg-stone-100 text-ink-soft" };
 
 // Overlapping blocks share columns. The visual minimum is included in collisions.
 function positions(events: readonly TimelineAppointment[], start: number, end: number, pixelsPerHour: number) {
   const visible = events.filter(e => e.endMinute > e.startMinute && e.endMinute > start && e.startMinute < end)
-    .map(event => ({ event, start: Math.max(event.startMinute, start), end: Math.max(Math.min(event.endMinute, end), Math.max(event.startMinute, start) + 52 * 60 / pixelsPerHour) }))
+    .map(event => ({ event, start: Math.max(event.startMinute, start), end: Math.max(Math.min(event.endMinute, end), Math.max(event.startMinute, start) + (event.status === undefined ? 52 : 72) * 60 / pixelsPerHour) }))
     .sort((a, b) => a.start - b.start || a.event.id.localeCompare(b.event.id));
   const result: { event: TimelineAppointment; top: number; height: number; column: number; columns: number }[] = [];
   let group: typeof visible = [];
@@ -54,8 +54,8 @@ export function DayTimeline({ date, label, appointments, today, nowMinute, start
       {showEmpty && items.length === 0 && <p className="absolute inset-x-2 top-10 text-center text-xs text-ink-soft">Nenhuma consulta neste dia</p>}
       {items.map(({ event, top, height, column, columns }) => {
         const style: CSSProperties = { top, minHeight: height - 2, left: `${column * 100 / columns}%`, width: `calc(${100 / columns}% - 4px)` };
-        const content = <><span className="block font-bold break-words">{event.name}</span><span className="mt-1 block text-[10px] break-words">{event.time}{event.procedure ? ` · ${event.procedure}` : ""}</span></>;
-        return <article key={event.id} style={style} className={cn("absolute rounded-[12px] text-xs", event.status ? surfaces[event.status] : "bg-ivory text-ink")}>
+        const content = <><span className="block font-bold break-words">{event.name}</span><span className="mt-1 block text-[10px] break-words">{event.time}{event.procedure ? ` · ${event.procedure}` : ""}</span>{event.status !== undefined && <span className="mt-1 block text-[10px] font-semibold break-words">{appointmentStatusLabels[event.status ?? "unclassified"]}</span>}</>;
+        return <article key={event.id} style={style} className={cn("absolute rounded-[12px] border-l-[3px] text-xs", appointmentStatusStyles[event.status ?? "unclassified"].surface, appointmentStatusStyles[event.status ?? "unclassified"].border)}>
           {onSelect ? <button type="button" disabled={disabled} onClick={() => onSelect(event.id)} className={cn("block min-h-[50px] w-full cursor-pointer rounded-[12px] p-2 text-left", whatsappHref(event.phone) && "pr-12")} aria-label={`Abrir consulta de ${event.name}, ${event.time}`}>{content}</button>
             : <div className={cn("p-2", whatsappHref(event.phone) && "pr-12")}>{content}</div>}
           <WhatsAppLink name={event.name} phone={event.phone} className="absolute top-0 right-0" />

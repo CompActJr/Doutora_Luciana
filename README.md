@@ -1,5 +1,16 @@
 # Painel da Dra. Luciana
 
+Dashboard de 01/12/2026: nova entrada `/dashboard`, cards de conexões, agenda mensal/compromissos e simulador com propostas de ajuste revisadas e histórico privado. Consumo/saldo financeiro e rotina de resposta n8n compartilhada continuam pendentes. Detalhes, migration e testes em [docs/DASHBOARD.md](docs/DASHBOARD.md).
+
+## Decisão vigente — uso exclusivo da doutora (23/11/2026)
+
+O painel tem uma única titular: a Dra. Luciana. Não haverá equipe com login, perfil de editor, convites, cadastro de outras pessoas ou conta única da doutora. Login, recuperação de senha e sessões continuam protegidos. A conta original, credenciais e conteúdos devem ser preservados; contas legadas não recebem acesso. A tabela interna `panelOwner` identifica a titular, sem administração dessa titularidade pela interface ou API.
+
+Não implementar uma aprovação/liberação adicional de conteúdo para o n8n separada da ativação de versão já existente. Na etapa 3, a automação deverá consumir a versão ativa do painel, mantendo identificação da versão utilizada. Rascunhos, histórico e restauração continuam disponíveis. Esta decisão não ativa integrações externas nem envio de WhatsApp, que permanecem pendentes.
+
+Referências antigas a doutora e administração de acessos são históricas e foram substituídas por esta decisão. Não reintroduzir essas funcionalidades ou a liberação adicional sem nova solicitação explícita do usuário.
+
+
 Base inicial do painel definido em [PLANO_DO_PROJETO.md](docs/PLANO_DO_PROJETO.md).
 
 ```text
@@ -27,9 +38,11 @@ Interface desktop/celular adaptada em 12/11/2026 ao HTML de referência fornecid
 
 Etapa 2 ampliada em 11/11/2026: versões completas imutáveis, ativação/restauração interna exclusiva de admin, simulador persistido (demo ou OpenAI), sugestões editáveis por IA e OpenAPI autenticada. Navegação inclui `/simulador`, `/configuracoes/versoes` e `/configuracoes/integracoes`. Implementação, comandos, evidências e dependências externas em [docs/VERSOES_SIMULADOR_IA.md](docs/VERSOES_SIMULADOR_IA.md). Chave/modelo OpenAI ainda não configurados; a conexão real e o aceite clínico permanecem pendentes. Importador da planilha foi retirado do escopo por esclarecimento do usuário. WhatsApp continua desabilitado.
 
+Comunicação n8n/API implementada em 23/11/2026: leitura protegida da versão ativa, credencial exclusiva e workflow manual de diagnóstico. Configure com `pnpm run n8n:setup:local` e valide em banco isolado com `pnpm run test:n8n:local`. Não ativa atendimento, WhatsApp ou agenda. Detalhes em [docs/INTEGRACAO_N8N.md](docs/INTEGRACAO_N8N.md).
+
 Infraestrutura inicial e autenticação implementadas e validadas localmente. O painel possui login, logout, recuperação de senha e administração de acessos. As sessões ficam no PostgreSQL; as permissões são verificadas na API.
 
-A etapa 2 começou com a biblioteca de Respostas: criação, edição, busca, categorias, revisão, duplicação, desativação/reativação e prévia estática, persistidas no PostgreSQL para admin/editor. O conteúdo continua como rascunho; publicação para WhatsApp está desabilitada. Sequência, API e evidências em [docs/ETAPA_2_CONTEUDO.md](docs/ETAPA_2_CONTEUDO.md). VPS, DNS/HTTPS público, SMTP externo, backup externo, agendamento e alertas continuam pendentes.
+A etapa 2 começou com a biblioteca de Respostas: criação, edição, busca, categorias, revisão, duplicação, desativação/reativação e prévia estática, persistidas no PostgreSQL para doutora. O conteúdo continua como rascunho; publicação para WhatsApp está desabilitada. Sequência, API e evidências em [docs/ETAPA_2_CONTEUDO.md](docs/ETAPA_2_CONTEUDO.md). VPS, DNS/HTTPS público, SMTP externo, backup externo, agendamento e alertas continuam pendentes.
 
 O segundo incremento acrescenta **Base de conhecimento** (`/conhecimento`) e **Assistente** (`/assistente`), com rascunhos persistidos, revisão e proteção contra sobrescrita. Detalhes, limites, configuração futura de IA e evidências em [docs/CONHECIMENTO_ASSISTENTE.md](docs/CONHECIMENTO_ASSISTENTE.md). Não há conexão real com IA/WhatsApp neste incremento.
 

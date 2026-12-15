@@ -6,6 +6,7 @@ import type { createDatabase } from "../../plugins/database.js";
 import type { Simulation } from "../../generated/prisma/client.js";
 import type { AiProvider } from "../ai/provider.js";
 import { respond } from "../ai/engine.js";
+import { registerAdjustmentRoutes } from "./adjustments.js";
 import { AccessError } from "../users/service.js";
 import { contentId, contentRevision, parseContent } from "../content/validation.js";
 import { concurrencyError, fingerprint, readSnapshot, snapshotFromJson } from "../content/versions.js";
@@ -27,6 +28,7 @@ export async function registerSimulationRoutes(app: FastifyInstance, { database,
     if (!provider) throw new AccessError(503, "Configure a conexão OpenAI no servidor para usar IA real.");
     return provider;
   };
+  await registerAdjustmentRoutes(app, { database, currentUser, provider, quota });
   app.get("/api/v1/ai/status", async (request) => {
     await currentUser(request);
     return { available: Boolean(provider), model: provider?.model ?? null, whatsappEnabled: false };

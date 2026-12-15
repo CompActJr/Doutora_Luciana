@@ -14,9 +14,8 @@ export const getCurrentUser = cache(async () => {
   return ((await response.json()) as CurrentUserResponse).user;
 });
 
-export async function requireUser(admin = false) {
+export async function requireUser() {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  if (admin && user.role !== "admin") redirect("/respostas");
   return user;
 }

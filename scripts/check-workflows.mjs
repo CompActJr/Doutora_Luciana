@@ -1,8 +1,42 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { readdir } from "node:fs/promises";
 
 const directory = new URL("../n8n/workflows/", import.meta.url);
+const probe = JSON.parse(await readFile(new URL("consultar-conteudo-ativo.json", directory), "utf8"));
+assert.equal(probe.id, "draPanelRead0001");
+assert.equal(probe.active, false);
+assert.equal(probe.nodes.length, 3);
+assert.deepEqual(probe.nodes.map((node) => node.type), ["n8n-nodes-base.manualTrigger", "n8n-nodes-base.httpRequest", "n8n-nodes-base.set"]);
+const httpProbe = probe.nodes[1];
+assert.equal(httpProbe.parameters.url, "http://backend:3001/api/v1/automation/content");
+assert.equal(httpProbe.parameters.method, "GET");
+assert.equal(httpProbe.parameters.genericAuthType, "httpHeaderAuth");
+assert.equal(httpProbe.parameters.options.redirect.redirect.followRedirects, false);
+assert.equal(probe.settings.saveManualExecutions, false);
+assert.equal(probe.settings.saveDataSuccessExecution, "none");
+assert.equal(probe.settings.saveDataErrorExecution, "none");
+assert.ok(!JSON.stringify(probe).includes('"credentials"'));
+assert.ok(!/Bearer |sk-|N8N_SERVICE_TOKEN/.test(JSON.stringify(probe)));
+// WhatsApp de teste: sem credenciais no export, e o aviso à doutora nunca trava a resposta ao paciente.
+const whatsapp = JSON.parse(await readFile(new URL("whatsapp-evolution-teste.json", directory), "utf8"));
+const step = (name) => whatsapp.nodes.find((node) => node.name === name);
+assert.equal(whatsapp.active, false);
+assert.ok(!JSON.stringify(whatsapp).includes('"credentials"'));
+assert.ok(whatsapp.nodes.filter((node) => node.type === "n8n-nodes-base.httpRequest").every((node) => /^(=\{\{ ')?http:\/\/(backend:3001|evolution:8080)\//.test(node.parameters.url)));
+assert.equal(step("Enviar aviso à doutora").onError, "continueErrorOutput");
+assert.deepEqual(whatsapp.connections["Enviar aviso à doutora"].main[0].map((edge) => edge.node), ["Confirmar aviso no painel"]);
+const runCode = (name, globals) => new Function("$getWorkflowStaticData", "$input", "$", "$json", step(name).parameters.jsCode)(() => globals.store, { all: () => globals.items ?? [] }, () => ({ item: { json: globals.source } }), globals.json);
+const store = {};
+const incoming = { json: { body: { event: "messages.upsert", data: { key: { id: "FICTICIO-1", remoteJid: "5511900000000@s.whatsapp.net" }, pushName: "Paciente fictício", message: { conversation: "Oi" } } } } };
+const [received] = runCode("Filtrar mensagem", { store, items: [incoming] });
+assert.equal(received.json.name, "Paciente fictício");
+assert.equal(runCode("Filtrar mensagem", { store, items: [incoming] }).length, 0, "mensagem repetida é ignorada");
+runCode("Guardar histórico", { store, source: received.json, json: { text: "Olá" } });
+assert.equal(store.history[received.json.from].length, 2);
+runCode("Guardar histórico", { store, source: received.json, json: { text: "A doutora responde", handoff: true } });
+assert.equal(store.history[received.json.from], undefined, "encaminhamento encerra o histórico curto");
 const manifest = JSON.parse(await readFile(new URL("equipe.manifest.json", directory), "utf8"));
 assert.equal(manifest.status, "blocked-reference");
 assert.equal(manifest.workflows.length, 8);
@@ -45,3 +79,23 @@ for (const entry of manifest.workflows) {
 }
 assert.equal(toolCount, 7);
 console.log(`Aprovado: 8 workflows inativos, ${nodeCount} nós, 7 referências internas; entradas bloqueadas, ações externas desabilitadas e dados privados removidos.`);
+console.log("Aprovado: teste manual separado, somente GET local autenticado, sem credenciais no export ou ações externas.");
+const completeDirectory=new URL("completo/",directory);
+const complete=[];
+for(const file of await readdir(completeDirectory)){
+  if(!file.endsWith(".json")||file==="manifest.json")continue;
+  const w=JSON.parse(await readFile(new URL(file,completeDirectory),"utf8"));complete.push(w);
+  assert.equal(w.active,false);assert.ok(!JSON.stringify(w).includes('"credentials"'));
+  const names=new Set(w.nodes.map(n=>n.name));assert.equal(names.size,w.nodes.length);
+  for(const n of w.nodes){assert.ok(!/googleSheets|googleCalendar|langchain|redis|postgres/i.test(n.type),"Regras e memória não devem ser duplicadas no n8n");if(n.type.endsWith(".httpRequest")){assert.ok(n.parameters.url.includes("http://backend:3001/")||n.parameters.url.includes("http://evolution:8080/"));assert.equal(n.parameters.options.redirect.redirect.followRedirects,false);}}
+  for(const [from,ports]of Object.entries(w.connections)){assert.ok(names.has(from));for(const groups of Object.values(ports))for(const edges of groups)for(const e of edges)assert.ok(names.has(e.node));}
+}
+assert.equal(complete.length,10);
+const main=complete.find(w=>w.id==="draCompleteMain01");assert.equal(main.nodes.find(n=>n.type.endsWith(".webhook")).parameters.authentication,"headerAuth");
+const code=main.nodes.find(n=>n.name==="Validar entrada").parameters.jsCode;
+const normalize=items=>new Function("$input",code)({all:()=>items});
+const input=(jid,fromMe=false)=>({json:{body:{event:"messages.upsert",data:{key:{id:"FICTITIOUS-ID",remoteJid:jid,fromMe},message:{conversation:"Oi"}}}}});
+assert.equal(normalize([input("group@g.us")]).length,0);
+assert.equal(normalize([input("5511900000000@s.whatsapp.net")]).length,1);
+assert.equal(normalize([input("5511900000000@s.whatsapp.net",true)])[0].json.fromMe,true);
+console.log("Aprovado: dez workflows completos adaptados, inativos no export, entrada autenticada, sem credenciais ou agenda fixa; regras e memória na API.");

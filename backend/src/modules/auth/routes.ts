@@ -1,25 +1,27 @@
 import { isIP } from "node:net";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { fromNodeHeaders } from "better-auth/node";
-import { z } from "zod";
 import type { Environment } from "../../config/env.js";
 import type { createDatabase } from "../../plugins/database.js";
 import type { AppAuth } from "./auth.js";
-import { AccessError, createUser, createUserSchema, userSelect } from "../users/service.js";
+import { AccessError, userSelect } from "../users/service.js";
 import { registerResponseRoutes } from "../responses/routes.js";
-import { registerKnowledgeRoutes } from "../knowledge/routes.js";
 import { registerAssistantRoutes } from "../assistant/routes.js";
 import { registerContentRoutes } from "../content/routes.js";
 import { registerSimulationRoutes } from "../simulation/routes.js";
 import { createAiProvider, type AiProvider } from "../ai/provider.js";
+import { registerWhatsappRoutes } from "../whatsapp/status.js";
+import { registerHandoffRoutes } from "../handoffs/routes.js";
+import { registerAutomationSettingsRoutes } from "../automation/runtime.js";
+import { registerAiUsageRoutes } from "../ai/usage.js";
 import { registerCalendarRoutes } from "../calendar/routes.js";
 import { createGoogleCalendarProvider, type GoogleCalendarProvider } from "../calendar/google.js";
 
-export type AuthServices = { auth: AppAuth; database: ReturnType<typeof createDatabase>; env: Environment; resetEmailEnabled: boolean; aiProvider?: AiProvider; calendarProvider?: GoogleCalendarProvider };
+export type AuthServices = { auth: AppAuth; database: ReturnType<typeof createDatabase>; env: Environment; resetEmailEnabled: boolean; aiProvider?: AiProvider; calendarProvider?: GoogleCalendarProvider; whatsappTransport?: typeof fetch; openAiUsageTransport?: typeof fetch };
 
 const exposedAuthRoutes = new Set(["sign-in/email", "sign-out", "get-session", "request-password-reset", "reset-password", "change-password"]);
 
-export async function registerAuthRoutes(app: FastifyInstance, { auth, database, env, resetEmailEnabled, aiProvider, calendarProvider }: AuthServices) {
+export async function registerAuthRoutes(app: FastifyInstance, { auth, database, env, resetEmailEnabled, aiProvider, calendarProvider, whatsappTransport, openAiUsageTransport }: AuthServices) {
   app.addHook("onRequest", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return;
@@ -36,7 +38,7 @@ export async function registerAuthRoutes(app: FastifyInstance, { auth, database,
     const resetLink = request.method === "GET" && /^reset-password\/[A-Za-z0-9_-]+$/.test(relative);
     if (!exposedAuthRoutes.has(relative) && !resetLink) return reply.code(404).send({ message: "Rota não encontrada." });
     if (relative === "request-password-reset" && !resetEmailEnabled) {
-      return reply.code(503).send({ message: "Recuperação por e-mail indisponível. Contate a administradora." });
+      return reply.code(503).send({ message: "Recuperação por e-mail indisponível. Contate o suporte técnico." });
     }
     const headers = fromNodeHeaders(request.headers);
     const proxyIP = request.headers["x-dra-proxy-client-ip"];
@@ -54,77 +56,27 @@ export async function registerAuthRoutes(app: FastifyInstance, { auth, database,
     return reply.send(response.body ? await response.text() : null);
   } });
 
-  async function currentUser(request: FastifyRequest, admin = false) {
+  async function currentUser(request: FastifyRequest) {
     const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
     if (!session) throw new AccessError(401, "Faça login para continuar.");
     // Sempre consultar o usuário: revogação e mudanças de perfil têm efeito imediato.
-    const user = await database.user.findUnique({ where: { id: session.user.id }, select: userSelect });
+    const [user, owner] = await Promise.all([
+      database.user.findUnique({ where: { id: session.user.id }, select: userSelect }),
+      database.panelOwner.findUnique({ where: { id: "clinic" } }),
+    ]);
     if (!user || user.disabled) throw new AccessError(401, "Acesso indisponível.");
-    if (admin && user.role !== "admin") throw new AccessError(403, "Acesso restrito à administradora.");
+    if (owner?.userId !== user.id) throw new AccessError(401, "Acesso exclusivo da doutora.");
     return user;
   }
 
   app.get("/api/v1/me", async (request) => ({ user: await currentUser(request) }));
-  app.get("/api/v1/users", async (request) => {
-    await currentUser(request, true);
-    return { users: await database.user.findMany({ select: userSelect, orderBy: { createdAt: "asc" }, take: 200 }) };
-  });
-  app.post("/api/v1/users", async (request, reply) => {
-    await currentUser(request, true);
-    const input = createUserSchema.safeParse(request.body);
-    if (!input.success) return reply.code(400).send({ message: "Informe nome, e-mail, perfil e senha de 12 a 128 caracteres." });
-    try {
-      const created = await createUser(database, input.data);
-      const user = await database.user.findUniqueOrThrow({ where: { id: created.id }, select: userSelect });
-      return reply.code(201).send({ user });
-    } catch (error) {
-      if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
-        return reply.code(409).send({ message: "Já existe um usuário com esse e-mail." });
-      }
-      throw error;
-    }
-  });
-  app.patch("/api/v1/users/:id", async (request, reply) => {
-    const actor = await currentUser(request, true);
-    const input = z.strictObject({ role: z.enum(["admin", "editor"]).optional(), disabled: z.boolean().optional() })
-      .refine((value) => Object.keys(value).length > 0).safeParse(request.body);
-    if (!input.success) return reply.code(400).send({ message: "Informe um perfil ou estado de acesso válido." });
-    const { id } = request.params as { id: string };
-    if (actor.id === id && (input.data.disabled === true || input.data.role === "editor")) {
-      return reply.code(409).send({ message: "Você não pode remover seu próprio acesso administrativo." });
-    }
-    try {
-      const user = await database.$transaction(async (transaction) => {
-        const target = await transaction.user.findUnique({ where: { id } });
-        if (!target) throw new AccessError(404, "Usuário não encontrado.");
-        if (target.role === "admin" && !target.disabled && (input.data.role === "editor" || input.data.disabled === true)) {
-          if (await transaction.user.count({ where: { role: "admin", disabled: false } }) <= 1) {
-            throw new AccessError(409, "É necessário manter uma administradora ativa.");
-          }
-        }
-        const updated = await transaction.user.update({ where: { id }, data: input.data, select: userSelect });
-        await transaction.session.deleteMany({ where: { userId: id } });
-        return updated;
-      }, { isolationLevel: "Serializable" });
-      return { user };
-    } catch (error) {
-      if (error && typeof error === "object" && "code" in error && error.code === "P2034") {
-        return reply.code(409).send({ message: "Outro acesso foi alterado. Atualize a lista e tente novamente." });
-      }
-      throw error;
-    }
-  });
-  app.post("/api/v1/users/:id/revoke-sessions", async (request) => {
-    await currentUser(request, true);
-    const { id } = request.params as { id: string };
-    await database.session.deleteMany({ where: { userId: id } });
-    return { success: true };
-  });
-
   await registerResponseRoutes(app, { database, currentUser });
-  await registerKnowledgeRoutes(app, { database, currentUser });
   await registerAssistantRoutes(app, { database, currentUser });
   await registerContentRoutes(app, { database, currentUser });
+  await registerWhatsappRoutes(app, { env, currentUser, transport: whatsappTransport });
+  await registerHandoffRoutes(app, { database, currentUser });
+  await registerAutomationSettingsRoutes(app, { database, currentUser });
+  await registerAiUsageRoutes(app, { env, currentUser, transport: openAiUsageTransport });
   await registerSimulationRoutes(app, { database, currentUser, provider: aiProvider ?? createAiProvider(env) });
   await registerCalendarRoutes(app, { database, env, currentUser, provider: calendarProvider ?? (env.GOOGLE_CALENDAR_CLIENT_ID && env.GOOGLE_CALENDAR_CLIENT_SECRET ? createGoogleCalendarProvider(env.GOOGLE_CALENDAR_CLIENT_ID, env.GOOGLE_CALENDAR_CLIENT_SECRET) : undefined) });
 

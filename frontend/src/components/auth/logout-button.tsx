@@ -12,7 +12,11 @@ export function LogoutButton({ showLabel = false }: { showLabel?: boolean }) {
       setPending(true); setError("");
       try {
         await apiRequest("/auth/sign-out", { method: "POST", body: "{}" });
-        window.location.assign("/login");
+        // Saída intencionalmente fora do roteador do Next: um carregamento novo
+        // descarta o cache do roteador e o estado React da sessão encerrada, e
+        // `replace` retira a página protegida do histórico. Com `router.push`,
+        // voltar no navegador reaproveitaria o conteúdo da sessão antiga.
+        window.location.replace("/login");
       } catch { setPending(false); setError("Não foi possível sair. Tente novamente."); }
     }}><Icon name="logout" className="size-[18px]" />{showLabel && <span>Sair</span>}</button>
     {error && <p role="alert" className="account-error">{error}</p>}

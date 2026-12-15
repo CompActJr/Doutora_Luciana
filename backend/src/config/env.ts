@@ -18,6 +18,15 @@ const environmentSchema = z.object({
   SMTP_FROM: optionalText,
   OPENAI_API_KEY: optionalText,
   OPENAI_MODEL: optionalText,
+  // Chave de administrador (somente leitura) usada apenas para consultar gasto/uso na OpenAI.
+  OPENAI_ADMIN_KEY: optionalText,
+  N8N_SERVICE_TOKEN: z.preprocess((value) => value === "" ? undefined : value, z.string().regex(/^[A-Za-z0-9_-]{32,256}$/).optional()),
+  EVOLUTION_API_URL: z.preprocess((value) => value === "" ? undefined : value, z.url().refine((value) => /^https?:/.test(value)).optional()),
+  EVOLUTION_API_KEY: optionalText,
+  EVOLUTION_INSTANCE: z.preprocess((value) => value === "" ? undefined : value, z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).default("dra-teste")),
+  // Teste provisório via Evolution: somente estes números recebem resposta. Vazio = ninguém.
+  WHATSAPP_TEST_ALLOWED_NUMBERS: z.preprocess((value) => value === "" ? undefined : value,
+    z.string().regex(/^\s*\d{10,15}\s*(,\s*\d{10,15}\s*){0,9}$/, "Use até 10 números só com dígitos, separados por vírgula.").optional()),
   GOOGLE_CALENDAR_CLIENT_ID: optionalText,
   GOOGLE_CALENDAR_CLIENT_SECRET: optionalText,
   GOOGLE_CALENDAR_TOKEN_KEY: z.preprocess((value) => value === "" ? undefined : value, z.string().regex(/^[a-fA-F0-9]{64}$/).optional()),

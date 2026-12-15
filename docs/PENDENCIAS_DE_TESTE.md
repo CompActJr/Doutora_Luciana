@@ -1,5 +1,71 @@
 # Pendências de teste por etapa
 
+Acompanhamento atual, até a entrega: [PLANO_FINAL_ENTREGA.md](PLANO_FINAL_ENTREGA.md). Este arquivo guarda o histórico por etapa.
+
+## Revisão das situações — 15/12/2026
+
+- [x] Retirar Concluídas e usar Cancelados; legados `done` aparecem sem status para
+  revisão, sem conversão indevida em cancelamento.
+- [x] Cancelar preserva evento e propriedades, libera horário e impede reativação
+  conflitante; testes de domínio/API e tipagem/lint aprovados.
+- [x] Cinco cores distintas com contraste mínimo medido de 5,64:1 entre texto e
+  superfície: verde, amarelo, vermelho, roxo e cinza.
+- [x] Rodada final: typecheck e lint aprovados; 22 testes unitários do backend;
+  integração com 100 aprovados, zero falhas e dois pulados; navegador com 10
+  verificações e contraste em 576 combinações renderizadas, usando provedor
+  fictício. Conferência visual em 320px aprovada. Nenhum build executado.
+- [ ] Aceite com Google real da disponibilidade livre de consulta cancelada e
+  retorno a ocupado na reativação. Os testes usam provedor fictício.
+
+## Situação das consultas — 15/12/2026
+
+- [x] Domínio, transições, vinculação de ocorrência/horário e PATCH parcial com
+  etag; limpeza preservando propriedades de terceiros e hash de criação.
+- [x] Integração isolada de status, falta/conclusão, reagendamento, concorrência,
+  timeout e recuperação de criação legada: suíte geral com 102 aprovados,
+  zero falhas e dois pulados de integrações externas não exercitadas.
+- [x] Navegador direcionado: 10 verificações de filtros, contagens, persistência,
+  correção, recarga, cache, Início, celular/desktop, contraste e conexão fictícia.
+- [x] Backend do desenvolvimento retomado sem build; saúde/prontidão 200 e nova
+  rota protegida respondendo 401 sem sessão.
+- [ ] Aceite da persistência das propriedades privadas, reconexão, alteração
+  externa de horário e recorrência em uma agenda Google real de teste.
+
+Detalhes e evidências: [AGENDA_GOOGLE.md](AGENDA_GOOGLE.md). O aceite real não foi
+substituído pelos testes fictícios e os eventos existentes não foram classificados.
+
+## Estabilidade do acesso local — 03/12/2026
+
+- [x] Reproduzir recorrência do HMR no login e aplicar contorno persistido no Compose: frontend de desenvolvimento inicia com Webpack.
+- [x] Validar Compose, dois testes de infraestrutura e login estável no navegador, preservando texto digitado e sem chamadas IA.
+
+O tratamento por renovação de cache do dia 01/12 foi temporário. Detalhes da recorrência e alteração em [DASHBOARD.md](DASHBOARD.md). Validação local não altera pendências externas de IA, Google, WhatsApp ou produção.
+
+## Dashboard e ajustes — 01/12/2026
+
+- [x] Corrigir loop local do Next.js: WebSocket reproduziu `HMR hash mismatch`; cache gerado Docker preservado/renovado sem build ou remoção de volumes. Revalidação autenticada estável, sem POSTs de IA. Relatório em [DASHBOARD.md](DASHBOARD.md).
+
+- [x] Nova entrada após login, saudação e cards de conexões, com estados sem polling e sem saldo fictício.
+- [x] Calendário mensal e compromissos em dia/semana/mês, com lista ou grade para dia/semana e detalhes, usando Google fictício.
+- [x] Simulador embutido, seleção de mensagem, proposta IA editável, aplicação explícita e histórico após recarregar; nova conversa usa o conteúdo ajustado.
+- [x] Ajustes privados, autenticação/titularidade, fontes válidas, revisão, idempotência, concorrência, falhas e preservação de versões/snapshots, com PostgreSQL temporário e IA fictícia.
+- [x] Migration aditiva aplicada pelo host; cliente gerado no host e backend Docker. Conta, credencial, sessões, conteúdos, versões, conversas e dados da agenda preservados por comparação de hashes/contagens. Sem build.
+- [ ] Configurar e validar propostas/respostas com OpenAI real e revisão da doutora.
+- [ ] Integrar medição financeira, fonte de saldo/orçamento e conversão em reais; card mostra indisponibilidade até haver dados confiáveis.
+- [ ] Concluir a rotina de resposta compartilhada n8n/simulador; o dashboard ainda usa o motor de simulação do backend.
+- [ ] Validar agenda com conta Google real e artefatos de produção atualizados, além das pendências externas já registradas.
+
+Evidências executadas: geração Prisma e validação do schema aprovadas; typecheck nos três workspaces; seis testes básicos; integração com **73 aprovados, zero falhas e dois pulados** (SMTP e n8n real, não preparados por esse runner). Navegador do dashboard: seis verificações com provedores fictícios; regressão da interface existente: dez verificações aprovadas. Larguras 320/390/768/1024/1440px, sem overflow da página nos fluxos exercitados. As primeiras rodadas do novo runner foram corrigidas para aguardar carregamento/hidratação e selecionar o combobox de agendas, evitando confusão com o link de navegação homônimo. Detalhes em [DASHBOARD.md](DASHBOARD.md). Essas evidências não comprovam serviços externos ou qualidade clínica.
+
+## Decisão vigente — uso exclusivo da doutora (23/11/2026)
+
+O painel tem uma única titular: a Dra. Luciana. Não haverá equipe com login, perfil de editor, convites, cadastro de outras pessoas ou gestão de usuários. Login, recuperação de senha e sessões continuam protegidos. A conta original, credenciais e conteúdos devem ser preservados; contas legadas não recebem acesso. A tabela interna `panelOwner` identifica a titular, sem administração dessa titularidade pela interface ou API.
+
+Não implementar uma aprovação/liberação adicional de conteúdo para o n8n separada da ativação de versão já existente. Na etapa 3, a automação deverá consumir a versão ativa do painel, mantendo identificação da versão utilizada. Rascunhos, histórico e restauração continuam disponíveis. Esta decisão não ativa integrações externas nem envio de WhatsApp, que permanecem pendentes.
+
+Referências antigas a admin/editor e administração de acessos são históricas e foram substituídas por esta decisão. Não reintroduzir essas funcionalidades ou a liberação adicional sem nova solicitação explícita do usuário.
+
+
 Atualizado em: 13/11/2026.
 
 Referência de escopo: [PLANO_DO_PROJETO.md](PLANO_DO_PROJETO.md). Este documento acompanha os testes ainda pendentes; não substitui os resultados já registrados. Marcar um item como concluído somente após executá-lo e registrar ambiente, data e evidência do resultado.
@@ -65,16 +131,21 @@ Essas pendências de validação real da etapa 2 permanecem abertas durante o de
 
 ## Etapa 3 — Integração real com n8n e WhatsApp
 
+**Incremento validado em 23/11/2026:** comunicação protegida n8n/API e leitura da versão ativa concluídas localmente. API: 66 integrações aprovadas; dois cenários separados não executados no runner geral. Ensaio específico com n8n real: sete aprovados, nenhum pulado, HTTP 200 com conteúdo/versionamento fictícios e restauração automática da configuração local. Typecheck, seis testes básicos, dois testes Compose e checagem dos workflows aprovados. Os oito exports recebidos permanecem bloqueados; o nono workflow é apenas um teste manual autenticado. Há uma credencial cifrada e nenhum workflow ativo. Zero payloads CLI do teste após limpeza restrita. Evidências e comandos em [INTEGRACAO_N8N.md](INTEGRACAO_N8N.md).
+
+A conexão ao backend real local retorna 409 porque não há versão ativa no desenvolvimento; autenticação comprovada, sem fallback a rascunhos e sem ativação automática de exemplos. O atendimento, subworkflow compartilhado, integrações externas e aceite clínico continuam pendentes nos itens abaixo.
+
 **Prioridade alterada em 11/11/2026:** usuário adiou esta implementação e antecipou a agenda manual no painel. As pendências abaixo permanecem abertas; conectar Google Agenda não ativa WhatsApp/n8n.
 
-**Situação em 13/11/2026:** preparação retomada pelo usuário. Oito workflows da equipe recebidos, revisados e importados no n8n local como cópias inativas e bloqueadas. Diagnóstico e evidências em [INTEGRACAO_N8N.md](INTEGRACAO_N8N.md). A integração com o painel, a resposta compartilhada e os serviços externos continuam pendentes. A importação não comprova atendimento WhatsApp, IA ou agenda automática funcionando.
+**Histórico de 13/11/2026:** preparação retomada pelo usuário. Oito workflows da equipe recebidos, revisados e importados no n8n local como cópias inativas e bloqueadas. Diagnóstico e evidências em [INTEGRACAO_N8N.md](INTEGRACAO_N8N.md). A integração com o painel, a resposta compartilhada e os serviços externos continuam pendentes. A importação não comprova atendimento WhatsApp, IA ou agenda automática funcionando.
 
 - [x] Receber e inspecionar a exportação da equipe antes de alterá-la; preservar os originais, remover dados privados da cópia versionável e conferir os bloqueios. Oito cópias inativas importadas em 13/11/2026, sem execução dos workflows; evidências em [INTEGRACAO_N8N.md](INTEGRACAO_N8N.md).
-- [ ] Adaptar a base recebida à API autenticada do painel, ao provedor IA escolhido e ao transporte oficial Meta; o fluxo original ainda depende de planilha, Gemini e endpoint privado de mensagens.
+- [ ] Adaptar o atendimento da equipe para consumir o conteúdo do painel/API, usar o provedor OpenAI previsto e o transporte oficial Meta. A planilha é apenas referência inicial para cadastrarmos o conteúdo; não há integração com planilha.
 - [ ] Revisar separadamente duração/expediente, leitura completa de eventos, confirmação e identidade das consultas, concorrência e idempotência antes de habilitar qualquer ferramenta automática de agenda.
 - [ ] Corrigir encaminhamento de falhas/destinatário e decidir o escopo de áudio/pausa humana; existem ramos desabilitados e referência a nó ausente no protótipo original.
-- [ ] Validar autenticação de serviço entre n8n e API, separada das sessões de usuários, rejeitando credenciais ausentes ou inválidas.
-- [ ] Confirmar consulta à versão publicada, aos conteúdos relevantes e ao contexto mínimo da conversa, sem acesso aos rascunhos no atendimento real.
+- [x] Autenticação de serviço e leitura da versão ativa implementadas e validadas localmente em 23/11/2026, separadas da sessão da doutora; tokens ausentes/incorretos são recusados e não abrem rotas do painel. Evidências em INTEGRACAO_N8N.md.
+- [x] Validar a API de leitura da versão ativa, isolamento de rascunhos e troca do ponteiro ativo em banco de ensaio. Sem segunda liberação de conteúdo.
+- [ ] Integrar essa consulta ao atendimento, com seleção de conteúdo relevante e contexto mínimo da conversa, sem acesso aos rascunhos no atendimento real.
 - [ ] Publicar uma alteração e conferir seu uso nas próximas respostas, registrando a versão utilizada em cada atendimento.
 - [ ] Restaurar uma versão e confirmar que a nova publicação orienta as respostas seguintes.
 - [ ] Verificar que simulador e WhatsApp usam o mesmo subworkflow de resposta e a mesma versão selecionada; avaliar comportamento e conteúdo, sem exigir texto idêntico da IA.
@@ -124,3 +195,19 @@ Ao concluir uma pendência, marcar o item e incluir a evidência abaixo ou vincu
 | Interface desktop/celular conforme protótipo HTML | 12/11/2026 | Next.js dev com cache isolado, PostgreSQL temporário, sessões reais, Chromium e provedores fictícios | Typecheck aprovado; 9 verificações da interface, 14 de regressão da etapa 2 e 14 da agenda aprovadas. Saúde/login do Docker local HTTP 200. Sem build ou validação externa; detalhes em [INTERFACE_REFERENCIA.md](INTERFACE_REFERENCIA.md). |
 | Novas portas do desenvolvimento | 13/11/2026 | Serviços existentes do projeto Docker `dra-dev`, somente consultas | Painel/API 8090 e n8n 5678 com saúde/readiness/interface HTTP 200; PostgreSQL 5432 com TCP aprovado; origem do backend em 8090. Proteção sem sessão preservada (307/401). Configuração Compose e dois testes de infraestrutura aprovados, sem build, reinício ou alteração de dados. Detalhes em [INFRAESTRUTURA.md](INFRAESTRUTURA.md). Não valida login real ou integrações externas. |
 | Base n8n recebida da equipe | 13/11/2026 | Arquivos privados, exports revisados e n8n 2.46.6 do projeto `dra-dev` | Oito workflows revisados/importados, 94 nós e sete referências internas conferidos; zero ativos, zero versões ativas e nenhuma credencial. Validação estática e sintaxe dos scripts aprovadas. Originais ignorados pelo Git; nenhum workflow executado, sem build ou chamadas externas. Diagnóstico em [INTEGRACAO_N8N.md](INTEGRACAO_N8N.md). |
+
+## Validação da conta única — 23/11/2026
+
+Implementado: remoção do perfil editor dos contratos, autenticação e schema; remoção da tela, navegação, estilos e endpoints de gestão de pessoas; bootstrap limitado ao banco vazio; titularidade única em `panelOwner` verificada no login e em cada operação protegida. A migração transacional preserva usuários, credenciais, conteúdo e a sessão da titular, remove sessões legadas de terceiros e recusa conversão sem administradora identificável. No desenvolvimento havia uma conta e uma administradora ativa; a migração foi aplicada pelo host, sem build.
+
+Executados nesta rodada:
+
+- `corepack pnpm run db:generate`: aprovado.
+- `corepack pnpm run typecheck`: aprovado nos três workspaces.
+- `corepack pnpm test`: cinco testes aprovados.
+- `corepack pnpm run test:integration`: 60 testes aprovados, zero falhas e um teste SMTP não executado (o runner sem `--smtp` não prepara esse serviço). Inclui migração com dados anteriores, rejeição de conta legada e de sua sessão válida, recuperação de senha, conteúdo, versões, simulador e Google fictício.
+- Verificação de sintaxe dos quatro runners HTTP/navegador alterados: aprovada.
+
+A primeira tentativa de navegador não encontrou Playwright no workspace. Foi localizado um pacote já instalado e o runner foi retomado com caminhos explícitos, sem instalar dependências. O primeiro ensaio completo encontrou uma asserção sem espera após navegar para Mais; o runner foi corrigido para aguardar a página e o link da agenda. A repetição de `test:design:browser` aprovou as nove verificações, incluindo ausência de gestão de pessoas, acesso da doutora à agenda, navegação após novo login e sete áreas em 320/390/768/1024/1440px. Não foram executados builds, chamadas pagas de IA, envios WhatsApp nem operações Google reais. Pendências externas anteriores continuam abertas.
+
+Conferência final do desenvolvimento: uma conta, uma titular e uma credencial preservadas; frontend/API reiniciados sem build, sem alterar n8n ou volumes. HTTP em `http://localhost:8090`: `/health` e `/api/v1/ready` retornaram 200, `/api/v1/me` sem sessão retornou 401 e `/api/v1/users` retornou 404. A rodada final de integração repetiu 60 aprovações, zero falhas e um SMTP não executado.

@@ -8,7 +8,7 @@ import { panelOpenApi } from "./openapi.js";
 
 const activation = z.strictObject({ fingerprint: z.string().regex(/^[a-f0-9]{64}$/), expectedActiveVersionId: z.uuid().nullable(), note: z.string().trim().min(3).max(500), confirmInternalOnly: z.literal(true) });
 const summary = { id: true, number: true, fingerprint: true, note: true, actorId: true, restoredFrom: true, createdAt: true } as const;
-type Services = { database: ReturnType<typeof createDatabase>; currentUser: (request: FastifyRequest, admin?: boolean) => Promise<{ id: string }> };
+type Services = { database: ReturnType<typeof createDatabase>; currentUser: (request: FastifyRequest) => Promise<{ id: string }> };
 
 export async function registerContentRoutes(app: FastifyInstance, { database, currentUser }: Services) {
   app.get("/api/v1/openapi.json", async (request) => { await currentUser(request); return panelOpenApi; });
@@ -37,7 +37,7 @@ export async function registerContentRoutes(app: FastifyInstance, { database, cu
     return { version };
   });
   app.post("/api/v1/content/versions", async (request, reply) => {
-    const actor = await currentUser(request, true);
+    const actor = await currentUser(request);
     const input = parseContent(activation, request.body);
     try {
       const version = await database.$transaction(async (tx) => {
@@ -55,7 +55,7 @@ export async function registerContentRoutes(app: FastifyInstance, { database, cu
     } catch (error) { concurrencyError(error); }
   });
   app.post("/api/v1/content/versions/:id/restore", async (request, reply) => {
-    const actor = await currentUser(request, true);
+    const actor = await currentUser(request);
     const id = parseContent(contentId, request.params).id;
     const input = parseContent(activation.omit({ fingerprint: true }), request.body);
     try {

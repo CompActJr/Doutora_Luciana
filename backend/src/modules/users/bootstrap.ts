@@ -31,7 +31,7 @@ const databaseURL = process.env.DATABASE_URL;
 if (!databaseURL) throw new Error("Configure DATABASE_URL antes de continuar.");
 const database = createDatabase(databaseURL);
 try {
-  if (await database.user.count() !== 0) throw new Error("Já existem usuários. Use a administração do painel.");
+  if (await database.user.count() !== 0) throw new Error("A conta da doutora já existe. Não é permitido cadastrar outras pessoas.");
   if (!process.stdin.isTTY) throw new Error("Execute em um terminal interativo.");
   const prompt = createPrompt({ input: process.stdin, output: process.stdout });
   const name = await prompt.question("Nome da administradora: ");
@@ -40,9 +40,9 @@ try {
   const password = await passwordPrompt("Senha (12 a 128 caracteres; entrada oculta): ");
   const confirmation = await passwordPrompt("Confirme a senha: ");
   if (password !== confirmation) throw new Error("As senhas não conferem.");
-  const parsed = createUserSchema.safeParse({ name, email, password, role: "admin" });
+  const parsed = createUserSchema.safeParse({ name, email, password });
   if (!parsed.success) throw new Error("Informe nome, e-mail e senha de 12 a 128 caracteres válidos.");
-  await createUser(database, parsed.data, true);
+  await createUser(database, parsed.data);
   console.log("Primeira administradora criada. Acesse a tela de login.");
 } catch (error) {
   // Nunca imprimir erros do driver, que podem carregar a conexão ou os dados recebidos.

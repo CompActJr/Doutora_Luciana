@@ -1,0 +1,47 @@
+{
+  "status": "adapted-test-only",
+  "date": "2026-12-15",
+  "source": [
+    {
+      "file": "Aviso de erro.json",
+      "sha256": "2498bd113bc08954d69186662444487f4bccfb026f3cb8572348e2d4bde162ea"
+    },
+    {
+      "file": "Chatbot - Dra.json",
+      "sha256": "895fa2e1aca3032ce5031d4b0415a6111344a6b9f2049d68cae5ede98e9c903e"
+    },
+    {
+      "file": "Limpeza de memória do bot.json",
+      "sha256": "09ce19669525426e2573390c2a53a404bdcf6c52a8093b3fb38a08001f2027ea"
+    },
+    {
+      "file": "Subworkflows - Dra/Ferramenta - agendar consulta.json",
+      "sha256": "ff340ec60b499e369b4d39db01fdf29f7c196943332f37fdf3d2f25b4c9f7bf1"
+    },
+    {
+      "file": "Subworkflows - Dra/Ferramenta - cancelar consulta.json",
+      "sha256": "77154754f10c7763712a1e55582946dbcf61108bce1cdb5e9f277e701e767377"
+    },
+    {
+      "file": "Subworkflows - Dra/Ferramenta - confirmar presença.json",
+      "sha256": "8f4764207ec86dfd446deba543ea3cc70369c1a1eb1241ff9603334907124694"
+    },
+    {
+      "file": "Subworkflows - Dra/Ferramenta - consultar consulta.json",
+      "sha256": "ab03cdaf231b4b052f1decd92d01b3d0795570f3a046f9884ada78d14362e312"
+    },
+    {
+      "file": "Subworkflows - Dra/Ferramenta - encaminhar dúvida.json",
+      "sha256": "64e23e28694e7f9675f48cfae05d58189889e31e05014cb167b7986ac2fd5b8e"
+    },
+    {
+      "file": "Subworkflows - Dra/Ferramenta - remarcar  consulta.json",
+      "sha256": "a17a900b143b8619aeb2c0c36963e53ce1f490a73e96b55edad5854990976440"
+    },
+    {
+      "file": "Subworkflows - Dra/Horarios livres.json",
+      "sha256": "64a68906d18ce3369850da5c33092cc51cd5bcb15e4e64611f4320c8f1ce178e"
+    }
+  ],
+  "notes": "Originais privados preservados. Operações clínicas passam pela API; sem planilha ou prompt duplicado. Sete subfluxos expõem os contratos; o principal usa o mesmo serviço diretamente pela API."
+}

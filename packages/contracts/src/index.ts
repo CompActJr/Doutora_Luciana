@@ -2,36 +2,35 @@
 export type HealthResponse = { status: "ok" };
 export type ReadinessResponse = { status: "ready" | "unavailable" };
 
-export type UserRole = "admin" | "editor";
 export type UserSummary = {
   id: string;
   name: string;
   email: string;
-  role: UserRole;
   disabled: boolean;
   createdAt: string;
 };
 export type CurrentUserResponse = { user: UserSummary };
-export type UsersResponse = { users: UserSummary[] };
 
-export type ResponseReviewStatus = "draft" | "needs_review" | "reviewed";
+/** "O que ela sabe": response = responder quase com estas palavras; knowledge = usar como informação. */
+export type ContentKind = "response" | "knowledge";
 export type ResponseTemplateInput = {
   title: string;
   category: string;
+  kind: ContentKind;
   questionExamples: string[];
   answer: string;
   variations: string[];
-  reviewStatus: ResponseReviewStatus;
+  /** Usar no atendimento. Salvar com true coloca o item em uso na hora. */
+  isActive: boolean;
 };
 export type ResponseTemplate = ResponseTemplateInput & {
   id: string;
-  isActive: boolean;
   revision: number;
   createdAt: string;
   updatedAt: string;
 };
 export type ResponseTemplateSummary = Pick<ResponseTemplate,
-  "id" | "title" | "category" | "reviewStatus" | "isActive" | "revision" | "updatedAt">;
+  "id" | "title" | "category" | "kind" | "isActive" | "revision" | "updatedAt">;
 export type ResponseTemplateResponse = { response: ResponseTemplate };
 export type ResponseTemplatesResponse = {
   items: ResponseTemplateSummary[];
@@ -40,30 +39,16 @@ export type ResponseTemplatesResponse = {
   pageSize: number;
   categories: string[];
 };
-export type UpdateResponseTemplateInput = Partial<ResponseTemplateInput> & { revision: number; isActive?: boolean };
+export type UpdateResponseTemplateInput = Partial<ResponseTemplateInput> & { revision: number };
 
-export type KnowledgeEntryInput = {
-  title: string;
-  category: string;
-  content: string;
-  reviewStatus: ResponseReviewStatus;
-};
-export type KnowledgeEntry = KnowledgeEntryInput & {
-  id: string;
-  isActive: boolean;
-  revision: number;
-  createdAt: string;
-  updatedAt: string;
-};
-export type KnowledgeEntrySummary = Omit<KnowledgeEntry, "content" | "createdAt">;
-export type KnowledgeEntryResponse = { entry: KnowledgeEntry };
-export type KnowledgeEntriesResponse = {
-  items: KnowledgeEntrySummary[];
-  total: number;
-  page: number;
-  pageSize: number;
-  categories: string[];
-};
+/**
+ * Formato das versões imutáveis (schemaVersion 1), anterior à lista única: os itens
+ * continuam separados por uso e reviewStatus só distingue versões antigas.
+ */
+export type ResponseReviewStatus = "draft" | "needs_review" | "reviewed";
+type SnapshotItem = { id: string; title: string; category: string; reviewStatus: ResponseReviewStatus; isActive: boolean; revision: number; createdAt: string; updatedAt: string };
+export type SnapshotResponse = SnapshotItem & { questionExamples: string[]; answer: string; variations: string[] };
+export type SnapshotKnowledge = SnapshotItem & { content: string; questionExamples?: string[] };
 export type AssistantSettingsInput = {
   displayName: string;
   introduction: string;
@@ -80,6 +65,7 @@ export type AssistantSettings = AssistantSettingsInput & {
   updatedAt: string;
 };
 export type AssistantSettingsResponse = { settings: AssistantSettings | null };
+export type AssistantPromptPreviewResponse = { instructions: string };
 
 export type AssistantBehaviorRule = {
   id: string; text: string; isActive: boolean; revision: number;
@@ -91,11 +77,21 @@ export type BehaviorRuleUpdateInput = { revision: number; text?: string; isActiv
 export type BehaviorRuleResponse = { rule: AssistantBehaviorRule };
 export type BehaviorRulesResponse = { items: AssistantBehaviorRule[] };
 // Ausente em snapshots históricos: equivale a nenhuma regra, sem alterar seu fingerprint.
-export type ContentSnapshot = { schemaVersion: 1; responses: ResponseTemplate[]; knowledge: KnowledgeEntry[]; assistant: AssistantSettings | null; behaviorRules?: AssistantBehaviorRule[] };
+export type ContentSnapshot = { schemaVersion: 1; responses: SnapshotResponse[]; knowledge: SnapshotKnowledge[]; assistant: AssistantSettings | null; behaviorRules?: AssistantBehaviorRule[] };
 export type ContentVersionSummary = { id: string; number: number; fingerprint: string; note: string; actorId: string; restoredFrom: string | null; createdAt: string };
 export type ContentVersion = ContentVersionSummary & { snapshot: ContentSnapshot };
 export type ContentDraftResponse = { snapshot: ContentSnapshot; fingerprint: string; issues: string[]; activeVersionId: string | null };
 export type ContentVersionsResponse = { items: ContentVersionSummary[]; total: number; page: number; pageSize: number; activeVersionId: string | null };
+/** Estado real da conexão WhatsApp; testMode = só números liberados recebem resposta. */
+// Gasto e uso do mês informados pela própria OpenAI (organização inteira). Saldo restante não tem API pública.
+export type OpenAiUsageResponse = { state: "unconfigured" | "available" | "unavailable"; periodStart: string | null; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; requests: number | null; checkedAt: string | null };
+export type WhatsappStatusResponse = { provider: "evolution" | null; state: "connected" | "connecting" | "disconnected" | "unavailable"; numberEnding: string | null; testMode: boolean };
+/** Conversas em que a assistente parou e espera a doutora. Sem texto das mensagens. */
+export type Handoff = { id: string; phone: string; name: string | null; reason: string; createdAt: string; lastMessageAt: string | null; alertRequestedAt: string | null; alertSentAt: string | null };
+export type HandoffsResponse = { items: Handoff[]; alertPhone: string | null };
+/** Resposta ao n8n: alert é o aviso para o número da doutora; handoff encerra o histórico curto. */
+export type WhatsappAlert = { id: string; number: string; text: string };
+export type WhatsappReplyResponse = { action: "ignore"; alert?: WhatsappAlert } | { action: "reply"; text: string; versionId: string | null; handoff?: true; alert?: WhatsappAlert };
 export type AiStatusResponse = { available: boolean; model: string | null; whatsappEnabled: false };
 export type SimulationAdjustment = {
   id: string; simulationId: string | null; messageIndex: number; target: "response" | "assistant";
@@ -110,12 +106,12 @@ export type AutomationContentResponse = {
   content: {
     schemaVersion: 1;
     responses: (Pick<ResponseTemplateInput, "title" | "category" | "questionExamples" | "answer" | "variations"> & { id: string })[];
-    knowledge: (Pick<KnowledgeEntryInput, "title" | "category" | "content"> & { id: string })[];
+    knowledge: { id: string; title: string; category: string; questionExamples: string[]; content: string }[];
     assistant: AssistantSettingsInput;
     behaviorRules: Pick<AssistantBehaviorRule, "id" | "text" | "revision">[];
   };
 };
-export type SimulationMessage = { role: "user" | "assistant"; content: string; requestId?: string; sources?: { id: string; title: string; kind: "response" | "knowledge" }[] };
+export type SimulationMessage = { role: "user" | "assistant"; content: string; requestId?: string; sources?: { id: string; title: string; kind: ContentKind }[]; /** Presente quando a conversa passa para a doutora. */ handoff?: { reason: string } };
 export type Simulation = { id: string; mode: "demo" | "openai"; versionId: string | null; fingerprint: string; messages: SimulationMessage[]; revision: number; createdAt: string; updatedAt: string };
 export type SimulationResponse = { simulation: Simulation };
 export type SimulationsResponse = { items: Simulation[] };
@@ -123,6 +119,8 @@ export type VariationsResponse = { suggestions: string[]; revision: number };
 
 export type CalendarChoice = { id: string; name: string; timeZone: string; primary: boolean };
 export type CalendarStatus = { configured: boolean; connected: boolean; needsReconnect: boolean; email: string | null; calendar: CalendarChoice | null; revision: number; generation: string | null; redirectUri: string };
-export type Appointment = { id: string; etag: string; title: string; notes: string; start: string; end: string; allDay: boolean; recurring: boolean; editable: boolean; transparent: boolean };
+export type AppointmentStatus = "waiting" | "confirmed" | "cancelled" | "no_show";
+export type AppointmentStatusIssue = "missing" | "invalid" | "schedule_changed" | "event_mismatch";
+export type Appointment = { id: string; etag: string; title: string; notes: string; start: string; end: string; allDay: boolean; recurring: boolean; editable: boolean; transparent: boolean; whatsappLinked?: boolean; appointmentStatus: AppointmentStatus | null; statusUpdatedAt: string | null; statusSource: "panel" | null; statusIssue: AppointmentStatusIssue | null };
 export type CalendarEventsResponse = { items: Appointment[]; timeZone: string; calendarId: string; connectionRevision: number; fetchedAt: string };
-export type AppointmentInput = { title: string; notes: string; startLocal: string; endLocal: string };
+export type AppointmentInput = { title: string; notes: string; startLocal: string; endLocal: string; appointmentStatus?: AppointmentStatus | null };

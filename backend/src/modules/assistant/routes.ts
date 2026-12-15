@@ -3,7 +3,9 @@ import { z } from "zod";
 import type { createDatabase } from "../../plugins/database.js";
 import { AccessError } from "../users/service.js";
 import { parseContent } from "../content/validation.js";
+import { saveAndPublish } from "../content/versions.js";
 import { registerBehaviorRuleRoutes } from "./behavior-rules.js";
+import { buildInstructions } from "../ai/instructions.js";
 
 const settingsSchema = z.strictObject({
   displayName: z.string().trim().min(1).max(80),
@@ -15,6 +17,11 @@ const settingsSchema = z.strictObject({
   schedulingInstructions: z.string().trim().min(1).max(2000),
   revision: z.number().int().min(0).max(2_147_483_646),
 });
+// Prévia do formulário em edição: aceita campos ainda vazios e não grava nada.
+const previewSchema = z.strictObject({
+  displayName: z.string().max(80), introduction: z.string().max(2000), tone: z.string().max(2000), boundaries: z.string().max(4000),
+  handoffTriggers: z.array(z.string().max(300)).max(20), handoffMessage: z.string().max(3000), schedulingInstructions: z.string().max(2000),
+});
 type Services = { database: ReturnType<typeof createDatabase>; currentUser: (request: FastifyRequest) => Promise<{ id: string }> };
 
 export async function registerAssistantRoutes(app: FastifyInstance, { database, currentUser }: Services) {
@@ -23,12 +30,18 @@ export async function registerAssistantRoutes(app: FastifyInstance, { database, 
     await currentUser(request);
     return { settings: await database.assistantSettings.findUnique({ where: { id: "clinic" } }) };
   });
-  app.put("/api/v1/assistant-settings", async (request) => {
+  app.post("/api/v1/assistant-settings/preview", async (request) => {
     await currentUser(request);
+    const settings = parseContent(previewSchema, request.body);
+    const rules = await database.assistantBehaviorRule.findMany({ where: { isActive: true }, select: { text: true }, orderBy: { id: "asc" } });
+    return { instructions: buildInstructions(settings, rules) };
+  });
+  app.put("/api/v1/assistant-settings", async (request) => {
+    const actor = await currentUser(request);
     const { revision, ...data } = parseContent(settingsSchema, request.body);
     if (revision === 0) {
       try {
-        return { settings: await database.assistantSettings.create({ data: { ...data, id: "clinic" } }) };
+        return { settings: await saveAndPublish(database, actor.id, (tx) => tx.assistantSettings.create({ data: { ...data, id: "clinic" } }), () => "Assistente configurada") };
       } catch (error) {
         if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
           throw new AccessError(409, "A configuração já foi criada. Reabra a versão atual.");
@@ -36,11 +49,11 @@ export async function registerAssistantRoutes(app: FastifyInstance, { database, 
         throw error;
       }
     }
-    const settings = await database.$transaction(async (transaction) => {
+    const settings = await saveAndPublish(database, actor.id, async (transaction) => {
       const result = await transaction.assistantSettings.updateMany({ where: { id: "clinic", revision }, data: { ...data, revision: { increment: 1 } } });
       if (!result.count) throw new AccessError(409, "A configuração foi alterada ou ainda não existe. Reabra a versão atual.");
       return transaction.assistantSettings.findUniqueOrThrow({ where: { id: "clinic" } });
-    });
+    }, () => "Assistente salva");
     return { settings };
   });
 }
