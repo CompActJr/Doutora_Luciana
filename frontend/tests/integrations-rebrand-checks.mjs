@@ -60,6 +60,26 @@ export async function runIntegrationsRebrandChecks({ page, root, pass }) {
   await whatsapp.getByText("Em preparação", { exact: true }).waitFor();
   pass("Card do WhatsApp mostra conectado/desconectado/indisponível conforme a API, com só o final do número");
 
+  const audience=page.getByLabel("Quem pode receber respostas");
+  const ignored=page.getByLabel(/Contatos ignorados nos dois modos/);
+  const save=page.getByRole("button",{name:"Salvar regras de atendimento"});
+  await audience.waitFor();
+  assert.equal(await audience.inputValue(),"test");
+  await page.getByLabel("Responder no WhatsApp").check();
+  await audience.selectOption("all");
+  await ignored.fill("+55 (11) 98765-4321");
+  await save.click();
+  await page.getByText(/Regras salvas/).waitFor();
+  await page.reload();
+  await audience.waitFor();
+  assert.equal(await audience.inputValue(),"all");
+  assert.equal(await ignored.inputValue(),"5511987654321");
+  await page.getByLabel("Responder no WhatsApp").uncheck();
+  await audience.selectOption("test");
+  await save.click();
+  await page.getByText(/Regras salvas/).waitFor();
+  pass("Modo de teste por padrão, atendimento geral, contatos ignorados e desligamento");
+
   // Consumo vem da OpenAI pela API do painel; simula disponível e falha.
   let usage = { state: "available", periodStart: "2026-12-01T00:00:00.000Z", costUsd: 1.2345, inputTokens: 12416, outputTokens: 2153, requests: 16, checkedAt: "2026-12-14T15:00:00.000Z" };
   await page.route("**/api/v1/ai/usage", route => route.fulfill(usage ? { json: usage } : { status: 503, json: {} }));

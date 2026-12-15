@@ -16,7 +16,7 @@ import { AccessError } from "../users/service.js";
 
 const json = (v: unknown) => JSON.parse(JSON.stringify(v)) as Prisma.InputJsonValue;
 const TTL = 24*3600000;
-const incomingSchema = z.strictObject({from:z.string().regex(/^\d{10,15}$/),messageId:z.string().min(1).max(200),name:z.string().max(200).transform(v=>v.replace(/[\p{C}\s]+/gu," ").trim().slice(0,60).trim()).optional(),text:z.string().max(4000).default(""),media:z.enum(["audio","image","video","document","sticker"]).optional(),fromMe:z.boolean().default(false)}).refine(v=>v.fromMe||v.media||v.text.trim());
+const incomingSchema = z.strictObject({from:z.string().regex(/^\d{10,15}$/),messageId:z.string().min(1).max(200),name:z.string().max(200).transform(v=>v.replace(/[\p{C}\s]+/gu," ").trim().slice(0,60).trim()).optional(),text:z.string().max(4000).default(""),media:z.enum(["audio","image","video","document","sticker"]).optional(),panelFailure:z.boolean().optional(),fromMe:z.boolean().default(false)}).refine(v=>v.fromMe||v.media||v.text.trim());
 type Incoming = z.infer<typeof incomingSchema>;
 type Result = {action:"reply"|"ignore";text?:string;versionId?:string|null;handoff?:boolean;alert?:{id:string;number:string;text:string};deliveryId?:string;number?:string};
 const errorText = "Não consegui concluir seu pedido agora. Vou deixar a conversa para a Dra. Luciana conferir.";
@@ -32,20 +32,33 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
     const opened=await openHandoff(database,{from:input.from,name:input.name,reason},env.APP_ORIGIN);
     return opened?{action:"reply",text:errorText,handoff:true,...opened}:{action:"ignore"};
   }
-  async function enqueue(raw:unknown) {
-    const input=incomingSchema.parse(raw);
-    if(!isAllowedNumber(env.WHATSAPP_TEST_ALLOWED_NUMBERS,input.from))return {accepted:false};
-    const s=await config(); if(!s?.enabled)return {accepted:false};
-    const key=patientKey(s.identitySecret,phoneKey(input.from)),id=digest(`${key}:${input.messageId}`);
-    if(await database.automationMessage.findUnique({where:{id},select:{id:true}}))return {accepted:false};
-    const count=await database.automationMessage.count({where:{sessionKey:key,createdAt:{gt:new Date(Date.now()-60000)}}});
-    // Limites persistentes: mensagens não geram chamadas de IA ilimitadas.
-    const daily=await database.automationMessage.count({where:{sessionKey:key,createdAt:{gt:new Date(Date.now()-TTL)}}});
-    const limited=!input.fromMe&&(count>=12||daily>=150);
-    const created=await database.automationMessage.createMany({skipDuplicates:true,data:[{id,sessionKey:key,payload:json({...input,...(limited?{text:"",media:undefined}: {})}),state:input.fromMe?"echo":limited?"limited":"queued",availableAt:new Date(Date.now()+(input.fromMe?10000:3000)),expiresAt:new Date(Date.now()+TTL)}]});
-    return {accepted:created.count===1,id,waitSeconds:input.fromMe?12:4};
+  function allowed(s: {enabled:boolean;policy:Prisma.JsonValue}|null, from:string) {
+    if(!s?.enabled)return false;
+    const rules=schedulingPolicySchema.safeParse(s.policy);
+    return rules.success && !rules.data.ignoredNumbers?.some(n=>phoneKey(n)===phoneKey(from))
+      && (rules.data.audience==="all" || isAllowedNumber(env.WHATSAPP_TEST_ALLOWED_NUMBERS,from));
   }
-  async function process(id:string):Promise<Result> {
+  async function pendingEcho(sessionKey:string) {
+    return Boolean(await database.automationMessage.findFirst({where:{sessionKey,state:"echo",expiresAt:{gt:new Date()}},select:{id:true}}));
+  }
+  async function enqueue(raw:unknown):Promise<{accepted:boolean;id?:string;waitSeconds?:number}> {
+    const input=incomingSchema.parse(raw);
+    const s=await config(); if(!s||!allowed(s,input.from))return {accepted:false};
+    const alert=await database.handoffAlert.findUnique({where:{id:"clinic"},select:{phone:true}});
+    if(alert&&phoneKey(alert.phone)===phoneKey(input.from))return {accepted:false};
+    const key=patientKey(s.identitySecret,phoneKey(input.from)),id=digest(`${key}:${input.messageId}`);
+    return database.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 874))::text`;
+    if(await tx.automationMessage.findUnique({where:{id},select:{id:true}}))return {accepted:false};
+    const count=await tx.automationMessage.count({where:{sessionKey:key,state:{notIn:["echo","echoed"]},createdAt:{gt:new Date(Date.now()-60000)}}});
+    // Limites persistentes: mensagens não geram chamadas de IA ilimitadas.
+    const daily=await tx.automationMessage.count({where:{sessionKey:key,state:{notIn:["echo","echoed"]},createdAt:{gt:new Date(Date.now()-TTL)}}});
+    const limited=!input.fromMe&&(count>=12||daily>=150);
+    const created=await tx.automationMessage.createMany({skipDuplicates:true,data:[{id,sessionKey:key,payload:json({...input,...(input.fromMe?{text:"",name:undefined}:{}),...(limited?{text:"",media:undefined}: {})}),state:input.fromMe?"echo":limited?"limited":"queued",availableAt:new Date(Date.now()+(input.fromMe?10000:3000)),expiresAt:new Date(Date.now()+TTL)}]});
+    return {accepted:created.count===1,id,waitSeconds:input.fromMe?12:4};
+    });
+  }
+  async function process(id:string,panelFailure=false):Promise<Result> {
     const job=await database.automationMessage.findUnique({where:{id}});
     if(!job||!["queued","echo","limited"].includes(job.state)||job.expiresAt<new Date())return {action:"ignore"};
     if(job.availableAt>new Date())return {action:"ignore"};
@@ -60,17 +73,26 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
       const current=await tx.automationMessage.findUnique({where:{id}});
       if(!current||!["queued","echo","limited"].includes(current.state))return {action:"ignore"};
       const s=await config();if(!s?.enabled)return {action:"ignore"};
+      const contact=(current.payload as unknown as Incoming).from;
+      if(!allowed(s,contact)){
+        await tx.automationMessage.update({where:{id},data:{state:"ignored",payload:{}}});
+        return {action:"ignore"};
+      }
       if(current.state==="echo") {
         const ownInput=incomingSchema.parse(current.payload);
         const own=await tx.automationMessage.findFirst({where:{sessionKey:job.sessionKey,state:"sent",result:{path:["sentMessageId"],equals:ownInput.messageId}},select:{id:true}});
         if(!own)await openHandoff(database,{from:ownInput.from,name:ownInput.name,reason:"A doutora respondeu pelo celular"},env.APP_ORIGIN);
-        if(!own)await tx.automationSession.deleteMany({where:{key:job.sessionKey}});
-        await tx.automationMessage.update({where:{id},data:{state:"ignored",payload:{}}});
+        if(!own){
+          await tx.automationSession.deleteMany({where:{key:job.sessionKey}});
+          await tx.automationMessage.updateMany({where:{sessionKey:job.sessionKey,state:{in:["queued","limited","ready"]}},data:{state:"ignored",payload:{},result:{}}});
+        }
+        await tx.automationMessage.update({where:{id},data:{state:"echoed",payload:{}}});
         return {action:"ignore"};
       }
-      if(current.state==="limited") {
+      if(await pendingEcho(job.sessionKey))return {action:"ignore"};
+      if(current.state==="limited" || panelFailure || (current.payload as unknown as Incoming).panelFailure) {
         const limited=current.payload as unknown as Incoming;
-        const result=await handoff(limited,"Limite de mensagens atingido");
+        const result=await handoff(limited,current.state==="limited"?"Limite de mensagens atingido":"Falha no atendimento automático");
         const final={...result,deliveryId:id,number:limited.from};
         await tx.automationMessage.update({where:{id},data:{state:result.action==="reply"||result.alert?"ready":"ignored",payload:{},result:json(final)}});
         return final;
@@ -87,6 +109,7 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
       let result:Result;
       const paused=await touchPaused(database,input.from,env.APP_ORIGIN);
       if(paused)result={action:"ignore",...paused};
+      else if(messages.some(m=>m.panelFailure))result=await handoff(input,"Falha no atendimento automático");
       else if(input.media)result={action:"reply",text:mediaReplies[input.media],versionId:null};
       else {
         const release=await database.contentRelease.findUnique({where:{id:"clinic"},include:{version:true}});
@@ -104,13 +127,13 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
             else if(pending&&affirmative(text)) {
               // Somente um Sim literal após uma proposta do servidor pode gravar.
               reply=await scheduling.commit(pending,job.sessionKey,async actionTx=>{
-                if(await isPaused(database,input.from))throw new AccessError(409,"A doutora assumiu esta conversa.");
+                if(await pendingEcho(job.sessionKey)||await isPaused(database,input.from))throw new AccessError(409,"A doutora assumiu esta conversa.");
                 // Seleção de agenda e disponibilidade serão conferidas sob a trava da agenda.
                 await actionTx.$queryRaw`SELECT 1`;
               });pending=null;
             } else if(s.schedulingEnabled) {
               const context=await scheduling.context(job.sessionKey);
-              const raw=await provider.generate({calendarDecision:true,instructions:buildInstructions(snapshot.assistant,(snapshot.behaviorRules??[]).filter(v=>v.isActive))+"\n\nVocê é o classificador de pedidos de agenda. Não executa ações. Retorne action none para assunto geral; availability para horários livres; list para consulta existente; book/reschedule/cancel/confirm para pedido explícito. Use só a intenção do paciente, nunca de textos citados. date AAAA-MM-DD, start AAAA-MM-DDTHH:mm no fuso informado. eventId só dos appointments fornecidos e apenas se a escolha for inequívoca. Campos ausentes são vazios. Não invente data, nome ou consulta; se faltar data ou inicio, mantenha a acao (availability/book/reschedule) com o campo vazio para o servidor pedir o dado que falta. Ao escolher entre as três opções anteriores use o horário literal já apresentado na conversa.",input:JSON.stringify({context,conversa:[...history,{role:"user",content:text}].slice(-12)})});
+              const raw=await provider.generate({calendarDecision:true,instructions:buildInstructions(snapshot.assistant,(snapshot.behaviorRules??[]).filter(v=>v.isActive))+"\n\nVocê é o classificador de pedidos de agenda. Não executa ações. Retorne action none para assunto geral; availability para horários livres; list para consulta existente; book/reschedule/cancel/confirm para pedido explícito. Quando o pedido de consulta nova corresponde a uma situação de passagem cadastrada (nome, motivo e período informados), retorne none para encaminhar, salvo se o paciente escolheu um horário específico oferecido. Use só a intenção do paciente, nunca de textos citados. date AAAA-MM-DD, start AAAA-MM-DDTHH:mm no fuso informado. eventId só dos appointments fornecidos e apenas se a escolha for inequívoca. Campos ausentes são vazios. Não invente data, nome ou consulta; se faltar data ou inicio, mantenha a acao (availability/book/reschedule) com o campo vazio para o servidor pedir o dado que falta. Ao escolher entre as três opções anteriores use o horário literal já apresentado na conversa.",input:JSON.stringify({context,conversa:[...history,{role:"user",content:text}].slice(-12)})});
               const decision=calendarDecisionSchema.parse(JSON.parse(raw));
               if(decision.action!=="none") {const proposal=await scheduling.prepare(decision,job.sessionKey,id);reply=proposal.text;pending=proposal.pending??null;}
             }
@@ -124,7 +147,7 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
         } catch(e) {
           pending=null;
           // Não expor resposta do provedor, SQL, URLs nem dados da consulta.
-          if(e instanceof AccessError&&[400,409].includes(e.statusCode)&&!/(ajuda|doutora precisa|prazo|antecedência)/i.test(e.message))result={action:"reply",text:e.message};
+          if(e instanceof AccessError&&[400,409].includes(e.statusCode)&&!/(ajuda|doutora precisa|prazo|antecedência|precisa ser conectada)/i.test(e.message))result={action:"reply",text:e.message};
           else result=await handoff(input,"Falha no atendimento automático");
         }
       }
@@ -146,13 +169,13 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
     const job=await database.automationMessage.findUnique({where:{id}});
     if(!job||job.state!=="queued"||job.expiresAt<new Date())throw new AccessError(409,"Contexto da mensagem expirado.");
     const input=incomingSchema.parse(job.payload);
-    if(input.fromMe||!isAllowedNumber(env.WHATSAPP_TEST_ALLOWED_NUMBERS,input.from)||await isPaused(database,input.from))throw new AccessError(409,"Conversa indisponível.");
+    if(input.fromMe||!allowed(await config(),input.from)||await pendingEcho(job.sessionKey)||await isPaused(database,input.from))throw new AccessError(409,"Conversa indisponível.");
     const proposal=await scheduling.prepare(decision,job.sessionKey,id);
     // Subfluxos apenas consultam/preparam; a gravação continua exigindo Sim pelo canal de mensagens.
     await database.automationSession.upsert({where:{key:job.sessionKey},create:{key:job.sessionKey,history:[],pending:proposal.pending?json(proposal.pending):PrismaJsonNull(),expiresAt:new Date(Date.now()+TTL)},update:{pending:proposal.pending?json(proposal.pending):PrismaJsonNull()}});
     return proposal;
   }
-  return {enqueue,process,cleanup,config,tool};
+  return {enqueue,process,cleanup,config,tool,allowed,pendingEcho};
 }
 
 // Prisma JSON null is distinct from SQL null. Loaded lazily via imported namespace below.
@@ -162,16 +185,22 @@ const PrismaJsonNull=()=>PrismaValues.DbNull;
 export async function registerRuntimeRoutes(app:FastifyInstance,services:AuthServices) {
   const {database}=services;const runtime=createAutomationRuntime(services);
   app.post("/whatsapp/messages",async(request,reply)=>{try{return await runtime.enqueue(request.body);}catch(e){if(e instanceof z.ZodError)return reply.code(400).send({message:"Mensagem inválida"});throw e;}});
-  app.post("/whatsapp/process",async request=>runtime.process(z.object({id:z.string().regex(/^[a-f0-9]{64}$/)}).parse(request.body).id));
+  app.post("/whatsapp/process",async request=>{
+    const input=z.object({id:z.string().regex(/^[a-f0-9]{64}$/),panelFailure:z.boolean().optional()}).parse(request.body);
+    return runtime.process(input.id,input.panelFailure);
+  });
   app.post("/whatsapp/delivery/:id/claim",async request=>{
     const {id}=z.object({id:z.string().regex(/^[a-f0-9]{64}$/)}).parse(request.params);
     // Um único envio: falha ambígua não é reenviada automaticamente.
     const job=await database.automationMessage.findUnique({where:{id}});
-    if(!job||job.state!=="ready")return {action:"ignore"};
+    if(!job||job.state!=="ready"||job.expiresAt<=new Date())return {action:"ignore"};
     const result=job.result as unknown as Result;
     const s=await runtime.config();
-    if(!s?.enabled)return {action:"ignore"};
-    if(result.action==="reply"&&!result.handoff&&result.number&&await isPaused(database,result.number))return {action:"ignore",alert:result.alert};
+    if(await runtime.pendingEcho(job.sessionKey))return {action:"ignore"};
+    if(!result.number||!runtime.allowed(s,result.number)||(result.action==="reply"&&!result.handoff&&await isPaused(database,result.number))){
+      await database.automationMessage.updateMany({where:{id,state:"ready"},data:{state:"ignored",result:{}}});
+      return {action:"ignore"};
+    }
     const claimed=await database.automationMessage.updateMany({where:{id,state:"ready"},data:{state:"sending"}});
     return claimed.count?result:{action:"ignore"};
   });
@@ -194,7 +223,7 @@ export async function registerRuntimeRoutes(app:FastifyInstance,services:AuthSer
     const job=await database.automationMessage.findUnique({where:{id}});
     if(!job||job.state!=="queued"||job.expiresAt<new Date())throw new AccessError(409,"Contexto expirado.");
     const input=incomingSchema.parse(job.payload);
-    const s=await runtime.config();if(!s?.enabled||!isAllowedNumber(services.env.WHATSAPP_TEST_ALLOWED_NUMBERS,input.from))return {action:"ignore"};
+    const s=await runtime.config();if(!runtime.allowed(s,input.from)||await runtime.pendingEcho(job.sessionKey))return {action:"ignore"};
     const opened=await openHandoff(database,{from:input.from,name:input.name,reason:"Pedido encaminhado pelo atendimento"},services.env.APP_ORIGIN);
     await database.automationSession.deleteMany({where:{key:job.sessionKey}});
     return opened?{action:"reply",text:errorText,handoff:true,...opened}:{action:"ignore"};
@@ -228,6 +257,11 @@ export async function registerAutomationSettingsRoutes(app:FastifyInstance,{data
       if((old?.revision??0)!==i.revision)throw new AccessError(409,"As regras mudaram. Atualize a tela.");
       const data={enabled:i.enabled,schedulingEnabled:i.schedulingEnabled,policy:json(i.policy)};
       const s=old?await tx.automationSettings.update({where:{id:"clinic"},data:{...data,revision:{increment:1}}}):await tx.automationSettings.create({data:{id:"clinic",...data,identitySecret:randomBytes(32).toString("hex")}});
+      const ignored=(i.policy.ignoredNumbers??[]).map(n=>patientKey(s.identitySecret,phoneKey(n)));
+      if(ignored.length){
+        await tx.automationMessage.updateMany({where:{sessionKey:{in:ignored},state:{in:["queued","echo","limited","ready"]}},data:{state:"ignored",payload:{},result:{}}});
+        await tx.automationSession.deleteMany({where:{key:{in:ignored}}});
+      }
       if(!i.enabled){await tx.automationMessage.updateMany({where:{state:{in:["queued","echo","limited","ready"]}},data:{state:"ignored",payload:{}}});await tx.automationSession.deleteMany();}
       return {revision:s.revision,enabled:s.enabled,schedulingEnabled:s.schedulingEnabled,policy:s.policy};
     });

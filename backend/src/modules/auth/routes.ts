@@ -73,7 +73,7 @@ export async function registerAuthRoutes(app: FastifyInstance, { auth, database,
   await registerResponseRoutes(app, { database, currentUser });
   await registerAssistantRoutes(app, { database, currentUser });
   await registerContentRoutes(app, { database, currentUser });
-  await registerWhatsappRoutes(app, { env, currentUser, transport: whatsappTransport });
+  await registerWhatsappRoutes(app, { database, env, currentUser, transport: whatsappTransport });
   await registerHandoffRoutes(app, { database, currentUser });
   await registerAutomationSettingsRoutes(app, { database, currentUser });
   await registerAiUsageRoutes(app, { env, currentUser, transport: openAiUsageTransport });

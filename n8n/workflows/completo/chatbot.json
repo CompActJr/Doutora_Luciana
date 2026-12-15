@@ -564,6 +564,66 @@
         }
       },
       "onError": "continueRegularOutput"
+    },
+    {
+      "id": "ae78b960a679649ba9298e499cb0f463",
+      "name": "Recuperar entrada",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://backend:3001/api/v1/automation/whatsapp/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ...$('Validar entrada').item.json, panelFailure: true }) }}",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "938f4a7067b430d74007bc9ab8c75419",
+      "name": "Recuperar processamento",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://backend:3001/api/v1/automation/whatsapp/process",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $('Identificar trabalho').item.json.id, panelFailure: true }) }}",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
     }
   ],
   "connections": {
@@ -594,6 +654,13 @@
         [
           {
             "node": "Aceita?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Recuperar entrada",
             "type": "main",
             "index": 0
           }
@@ -633,7 +700,7 @@
         ],
         [
           {
-            "node": "Registrar falha",
+            "node": "Recuperar processamento",
             "type": "main",
             "index": 0
           }
@@ -801,6 +868,28 @@
         [
           {
             "node": "Identificar trabalho",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recuperar entrada": {
+      "main": [
+        [
+          {
+            "node": "Aceita?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recuperar processamento": {
+      "main": [
+        [
+          {
+            "node": "Reservar entrega",
             "type": "main",
             "index": 0
           }

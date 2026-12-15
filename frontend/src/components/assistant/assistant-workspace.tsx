@@ -132,8 +132,8 @@ export function AssistantWorkspace() {
           </>}
           {index === 1 && textField("boundaries", "O que ela não deve fazer", "Uma orientação por linha. Ex.: “Não informe valores pelo WhatsApp.” Não diagnosticar, não prescrever e não inventar informações já são regras fixas do sistema. Até 4000 caracteres.", 4000, 7)}
           {index === 2 && <>
-          {textField("schedulingInstructions", "Quando o paciente quiser marcar consulta", "A assistente ainda não vê a sua agenda: diga o que ela deve perguntar e como a consulta será confirmada. Até 2000 caracteres.", 2000)}
-          {textField("triggers", "Passar a conversa para você quando o paciente", "Uma situação por linha, até 20. A IA entende a situação mesmo com outras palavras. Uma palavra sozinha, como “urgência”, sempre passa a conversa.", 6020, 6)}
+          {textField("schedulingInstructions", "Quando o paciente quiser marcar consulta", "Defina o que perguntar quando o agendamento automático estiver desligado ou faltar um horário. Até 2000 caracteres.", 2000)}
+          {textField("triggers", "Passar a conversa para você quando o paciente", "Exemplo de situação — Quer marcar consulta e já informou nome, motivo e melhor período. Uma situação por linha, até 20. A IA entende a situação mesmo com outras palavras. Uma palavra sozinha, como “urgência”, sempre passa a conversa.", 6020, 6)}
           {textField("handoffMessage", "O que ela diz ao passar a conversa", "O paciente recebe este texto, a conversa aparece em “Conversas” e a assistente para de responder esse paciente até você devolver. Até 3000 caracteres.", 3000)}
           </>}
           {index === 3 && step === 3 && loaded && <PromptPreview input={toInput(form)} dirty={dirty} />}

@@ -53,7 +53,7 @@ try {
   if (process.argv.includes("--n8n")) {
     run(pnpm[0], [...pnpm[1], "--filter", "@dra/backend", "exec", "node", "--import", "tsx", "--test", "tests/integration/n8n-automation.test.ts"], env);
   } else if(process.argv.includes("--automation")) {
-    run(pnpm[0],[...pnpm[1],"--filter","@dra/backend","exec","node","--import","tsx","--test","tests/integration/automation-runtime.test.ts"],env);
+    run(pnpm[0],[...pnpm[1],"--filter","@dra/backend","exec","node","--import","tsx","--test","--test-concurrency=1","tests/integration/automation-runtime.test.ts","tests/integration/whatsapp-reply.test.ts"],env);
   } else run(pnpm[0], [...pnpm[1], "--filter", "@dra/backend", "run", "test:integration"], env);
 } finally {
   try {

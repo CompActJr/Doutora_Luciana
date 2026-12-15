@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { AccessError } from "../../src/modules/users/service.js";
 import { test } from "node:test";
 import { createDatabase } from "../../src/plugins/database.js";
 import { readEnvironment } from "../../src/config/env.js";
@@ -128,7 +129,10 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     assert.equal(r.handoff,true);assert.ok(!r.text!.includes("PRIVATE"));assert.equal(await database.whatsappHandoff.count(),1);await database.whatsappHandoff.deleteMany();
   });
   await t.test("resposta da doutora pausa só o paciente e impede IA",async()=>{
-    const echo=await runtime.enqueue({from:"5511987654321",messageId:"doctor-message",text:"Sou a doutora",fromMe:true});await database.automationMessage.update({where:{id:echo.id},data:{availableAt:new Date(0)}});await runtime.process(echo.id!);
+    const echo=await runtime.enqueue({from:"5511987654321",messageId:"doctor-message",text:"Sou a doutora",fromMe:true});
+    const early=await queue("Resposta imediata");const previous=calls;
+    assert.equal((await runtime.process(early.id!)).action,"ignore");assert.equal(previous,calls);
+    await database.automationMessage.update({where:{id:echo.id},data:{availableAt:new Date(0)}});await runtime.process(echo.id!);
     const n=calls;const q=await queue("Oi doutora");assert.equal((await runtime.process(q.id!)).action,"ignore");assert.equal(calls,n);
     const other=await queue("Oi",randomUUID(),"5511987654322");assert.equal((await runtime.process(other.id!)).action,"reply");
   });
@@ -144,5 +148,60 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     const body={revision:settings.revision,enabled:false,schedulingEnabled:true,policy:settings.policy};
     const off=await put(body);assert.equal(off.statusCode,200);assert.equal((await runtime.process(q.id!)).action,"ignore");assert.equal(await database.automationSession.count(),0);
     assert.equal((await put({...body,enabled:true,revision:off.json().revision})).statusCode,200);const before=calls;assert.equal((await runtime.process(q.id!)).action,"ignore");assert.equal(calls,before);
+    const from="5511987654333";
+    const input={from,messageId:"only-all",text:"Oi"};
+    assert.equal((await runtime.enqueue(input)).accepted,false);
+    const all={...body,enabled:true,revision:off.json().revision+1,policy:{...policy,audience:"all"}};
+    const saved=await put(all);assert.equal(saved.statusCode,200);
+    const accepted=await queue("Oi",input.messageId,from);assert.equal(accepted.accepted,true);
+    await runtime.process(accepted.id!);
+    const blocked=await put({...all,revision:saved.json().revision,policy:{...all.policy,ignoredNumbers:["551187654333"]}});
+    assert.equal(blocked.statusCode,200);
+    assert.equal((await runtime.enqueue({...input,messageId:"blocked"})).accepted,false);
+    const claim=await app.inject({method:"POST",url:"/api/v1/automation/whatsapp/delivery/"+accepted.id+"/claim",headers:{authorization:"Bearer "+token},payload:{}});
+    assert.equal(claim.json().action,"ignore");
+  });
+  await t.test("falhas do painel, crédito, demora e JSON inválido passam uma só vez",async()=>{
+    await database.handoffAlert.create({data:{phone:"5521912345678"}});
+    for(const [i,fault] of ["ingress","process","429","timeout","json"].entries()){
+      const from="551198765440"+i;
+      const api=createAutomationRuntime({...services,aiProvider:{model:"fixture",async generate(){
+        if(fault==="json")return "{";
+        if(fault==="429")throw new AccessError(429,"private");
+        throw new Error("timeout");
+      }}});
+      const job=await api.enqueue({from,text:"Oi",messageId:fault,panelFailure:fault==="ingress"});
+      await database.automationMessage.update({where:{id:job.id},data:{availableAt:new Date(0)}});
+      const result=await api.process(job.id!,fault==="process");
+      assert.ok(result.alert?.id);assert.match(result.text!,/Não consegui/);
+      assert.equal((await api.process(job.id!)).action,"ignore");
+      const claim=()=>app.inject({method:"POST",url:"/api/v1/automation/whatsapp/delivery/"+job.id+"/claim",headers:{authorization:"Bearer "+token},payload:{}});
+      assert.ok((await claim()).json().alert);assert.deepEqual((await claim()).json(),{action:"ignore"});
+    }
+  });
+  await t.test("memória simultânea por remetente, sem tratar avisos como pacientes",async()=>{
+    assert.equal((await runtime.enqueue({from:"5521912345678",messageId:"alert",fromMe:true})).accepted,false);
+    const senders=["5511987654480","5511987654481"];
+    const jobs=await Promise.all(senders.map((from,i)=>queue("paciente-"+i,"simultaneous",from)));
+    await Promise.all(jobs.map(job=>runtime.process(job.id!)));
+    for(const [i,from] of senders.entries()){
+      const key=patientKey(settings.identitySecret,from.slice(0,4)+from.slice(5));
+      const session=await database.automationSession.findUniqueOrThrow({where:{key}});
+      assert.ok(JSON.stringify(session.history).includes("paciente-"+i));
+      assert.ok(!JSON.stringify(session.history).includes("paciente-"+(1-i)));
+    }
+  });
+  await t.test("limites por minuto e 24h com entradas simultâneas e ecos",async()=>{
+    for(const [from,total] of [["5511987654455",12],["5511987654466",150]] as const){
+      const key=patientKey(settings.identitySecret,from.slice(0,4)+from.slice(5));
+      await database.automationMessage.createMany({data:Array.from({length:total-1},()=>({id:randomBytes(32).toString("hex"),sessionKey:key,state:"sent",payload:{},createdAt:new Date(Date.now()-(total===150?120000:0)),expiresAt:new Date(Date.now()+100000),availableAt:new Date(0)}))});
+      const echo=await runtime.enqueue({from,fromMe:true,messageId:"eco"});
+      await database.automationMessage.update({where:{id:echo.id},data:{state:"echoed"}});
+      const jobs=await Promise.all([queue("Olá","a",from),queue("Oi","b",from)]);
+      const limited=await database.automationMessage.findMany({where:{sessionKey:key,state:"limited"}});
+      assert.equal(limited.length,1);assert.ok(jobs.some(j=>j.id===limited[0].id));
+      const result=await runtime.process(limited[0].id);
+      assert.ok(result.handoff&&result.alert);
+    }
   });
 });

@@ -40,7 +40,7 @@ node("Recuperar fila","scheduleTrigger",{rule:{interval:[{field:"minutes",minute
 http("Buscar pendentes","recover","={{ JSON.stringify({}) }}"),
 node("Expandir pendentes","code",{jsCode:"return ($json.ids || []).map(id => ({ json: { id } }));"}),
 node("Identificar trabalho","code",{jsCode:"return $input.all();"}),
-],[["Receber da Evolution","Validar entrada"],["Validar entrada","Enfileirar mensagem"],["Enfileirar mensagem","Aceita?"],["Aceita?","Agrupar mensagens"],["Agrupar mensagens","Processar no painel"],["Processar no painel","Reservar entrega"],["Reservar entrega","Avisar doutora?"],["Reservar entrega","Responder paciente?"],["Avisar doutora?","Enviar aviso à doutora"],["Enviar aviso à doutora","Confirmar aviso"],["Responder paciente?","Enviar ao paciente"],["Enviar ao paciente","Confirmar entrega"],["Enviar ao paciente","Registrar falha",1],["Processar no painel","Registrar falha",1],["Confirmar entrega","Registrar falha",1]]);
+],[["Receber da Evolution","Validar entrada"],["Validar entrada","Enfileirar mensagem"],["Enfileirar mensagem","Aceita?"],["Aceita?","Agrupar mensagens"],["Agrupar mensagens","Processar no painel"],["Processar no painel","Reservar entrega"],["Reservar entrega","Avisar doutora?"],["Reservar entrega","Responder paciente?"],["Avisar doutora?","Enviar aviso à doutora"],["Enviar aviso à doutora","Confirmar aviso"],["Responder paciente?","Enviar ao paciente"],["Enviar ao paciente","Confirmar entrega"],["Enviar ao paciente","Registrar falha",1],["Confirmar entrega","Registrar falha",1]]);
 // Expressões de URL separadas dos valores privados que só o importador fornece.
 for(const n of main.nodes)if(n.type.endsWith(".httpRequest")&&n.parameters.url.includes("{{"))n.parameters.url="={{ 'http://backend:3001/api/v1/automation/whatsapp/' + "+(n.name==="Reservar entrega"?"'delivery/' + $('Enfileirar mensagem').item.json.id + '/claim'":n.name==="Confirmar entrega"?"'delivery/' + $('Enfileirar mensagem').item.json.id + '/sent'":"'alerts/' + $('Reservar entrega').item.json.alert.id + '/sent'")+" }}";
 main.connections["Registrar falha"]={main:[[{node:"Aviso de falha disponível?",type:"main",index:0}]]};
@@ -56,6 +56,16 @@ main.connections["Recuperar fila"]={main:[[{node:"Buscar pendentes",type:"main",
 main.connections["Buscar pendentes"]={main:[[{node:"Expandir pendentes",type:"main",index:0}]]};
 main.connections["Expandir pendentes"]={main:[[{node:"Identificar trabalho",type:"main",index:0}]]};
 for(const n of main.nodes)if(n.type.endsWith(".httpRequest"))for(const key of ["jsonBody","url"])if(typeof n.parameters[key]==="string"&&n.name!=="Enfileirar mensagem")n.parameters[key]=n.parameters[key].replaceAll("$('Enfileirar mensagem')","$('Identificar trabalho')");
+// Retentar somente a API. A reserva única continua obrigatória antes de qualquer envio.
+const retryPanel={retryOnFail:true,maxTries:5,waitBetweenTries:5000};
+main.nodes.push(
+  http("Recuperar entrada","messages","={{ JSON.stringify({ ...$('Validar entrada').item.json, panelFailure: true }) }}",retryPanel),
+  http("Recuperar processamento","process","={{ JSON.stringify({ id: $('Identificar trabalho').item.json.id, panelFailure: true }) }}",retryPanel)
+);
+for(const [source,retry,next] of [["Enfileirar mensagem","Recuperar entrada","Aceita?"],["Processar no painel","Recuperar processamento","Reservar entrega"]]){
+  main.connections[source].main[1]=[{node:retry,type:"main",index:0}];
+  main.connections[retry]={main:[[{node:next,type:"main",index:0}]]};
+}
 main.settings.errorWorkflow="draCompleteError1";
 save("chatbot.json",main);
 save("limpeza-memoria.json",workflow("draCompleteClean1","[PAINEL TESTE] Limpeza de memória do bot",[node("A cada hora","scheduleTrigger",{rule:{interval:[{field:"hours"}]}}),http("Apagar somente memória expirada","cleanup","={{ JSON.stringify({}) }}")],[["A cada hora","Apagar somente memória expirada"]]));

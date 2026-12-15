@@ -82,10 +82,10 @@ export type ContentVersionSummary = { id: string; number: number; fingerprint: s
 export type ContentVersion = ContentVersionSummary & { snapshot: ContentSnapshot };
 export type ContentDraftResponse = { snapshot: ContentSnapshot; fingerprint: string; issues: string[]; activeVersionId: string | null };
 export type ContentVersionsResponse = { items: ContentVersionSummary[]; total: number; page: number; pageSize: number; activeVersionId: string | null };
-/** Estado real da conexão WhatsApp; testMode = só números liberados recebem resposta. */
+/** Estado real da conexão WhatsApp; testMode indica se há números de teste cadastrados. */
 // Gasto e uso do mês informados pela própria OpenAI (organização inteira). Saldo restante não tem API pública.
 export type OpenAiUsageResponse = { state: "unconfigured" | "available" | "unavailable"; periodStart: string | null; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; requests: number | null; checkedAt: string | null };
-export type WhatsappStatusResponse = { provider: "evolution" | null; state: "connected" | "connecting" | "disconnected" | "unavailable"; numberEnding: string | null; testMode: boolean };
+export type WhatsappStatusResponse = { mode?: "off" | "test" | "all"; provider: "evolution" | null; state: "connected" | "connecting" | "disconnected" | "unavailable"; numberEnding: string | null; testMode: boolean };
 /** Conversas em que a assistente parou e espera a doutora. Sem texto das mensagens. */
 export type Handoff = { id: string; phone: string; name: string | null; reason: string; createdAt: string; lastMessageAt: string | null; alertRequestedAt: string | null; alertSentAt: string | null };
 export type HandoffsResponse = { items: Handoff[]; alertPhone: string | null };

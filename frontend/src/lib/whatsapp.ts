@@ -18,7 +18,7 @@ export function summarizeWhatsapp({ status, error, loading }: ReturnType<typeof 
   if (loading) return { badge: "waiting", badgeLabel: "Consultando", label: "Consultando…", detail: "Consultando a conexão do WhatsApp…" };
   if (error || !status) return { badge: "disconnected", badgeLabel: "Indisponível", label: "Indisponível", detail: "Não foi possível consultar a conexão do WhatsApp." };
   if (!status.provider) return { badge: "disconnected", label: "Desconectado", detail: "Atendimento ainda não ativado." };
-  const mode = status.testMode ? " Modo de teste: responde só aos números liberados." : " Nenhum número liberado para resposta.";
+  const mode = status.mode==="off"?" Assistente desligada.":status.mode==="all"?" Atende todos, exceto contatos ignorados.":status.testMode?" Modo de teste.":" Nenhum número de teste cadastrado.";
   switch (status.state) {
     case "connected": return { badge: "connected", label: "Conectado", detail: `${status.numberEnding ? `Número com final ${status.numberEnding}.` : "Número conectado."}${mode}` };
     case "connecting": return { badge: "waiting", badgeLabel: "Conectando", label: "Conectando…", detail: "O WhatsApp está se conectando." };

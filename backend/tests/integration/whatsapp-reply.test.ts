@@ -92,7 +92,7 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
       schemaVersion: 1,
       responses: [response("HORARIO_REVISADO", true, "reviewed"), response("HORARIO_RASCUNHO", true, "draft"), response("HORARIO_INATIVO", false, "reviewed")],
       knowledge: [],
-      assistant: { ...metadata, id: "clinic", displayName: "Assistente fictícia", introduction: "Olá", tone: "Cordial", boundaries: "Não inventar", handoffTriggers: ["Humano"], handoffMessage: "Fale com a doutora", schedulingInstructions: "Encaminhar" },
+      assistant: { ...metadata, id: "clinic", displayName: "Assistente fictícia", introduction: "Olá", tone: "Cordial", boundaries: "Não inventar", handoffTriggers: ["Humano", "Quer marcar consulta e já informou nome, motivo e melhor período"], handoffMessage: "Fale com a doutora", schedulingInstructions: "Encaminhar" },
     };
     const version = await database.contentVersion.create({ data: { actorId: owner.id, fingerprint: fingerprint(snapshot), note: "Teste WhatsApp", snapshot: JSON.parse(JSON.stringify(snapshot)) } });
     await database.contentRelease.create({ data: { id: "clinic", versionId: version.id } });
@@ -130,6 +130,16 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
     assert.equal((await panel("PUT", "/alert", { phone: "98765" })).statusCode, 400);
     assert.deepEqual((await panel("PUT", "/alert", { phone: "(21) 91234-5678" })).json(), { alertPhone: "5521912345678" });
 
+    const trigger="Quer marcar consulta e já informou nome, motivo e melhor período";
+    for(let i=0;i<3;i++){
+      next=aiReply("Descartar",trigger);
+      const booking=(await send({...message,messageId:"booking-"+i,text:"Sou Ana fictícia, quero marcar uma limpeza à tarde."})).json();
+      assert.ok(booking.handoff&&booking.alert);
+      assert.equal(booking.text,"Fale com a doutora");
+      assert.ok(calls.at(-1)?.instructions.includes(trigger));
+      assert.equal((await database.whatsappHandoff.findFirstOrThrow()).reason,trigger);
+      await database.whatsappHandoff.deleteMany();
+    }
     next = aiReply("texto da IA descartado", "humano");
     const before = calls.length;
     const passed = (await send({ ...message, name: "Ana\n\u202Efictícia", text: "Quero reclamar" })).json();

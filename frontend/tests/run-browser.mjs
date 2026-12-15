@@ -79,6 +79,8 @@ try {
   browser = await chromium.launch({ ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}), headless: true });
   const context = await browser.newContext({ viewport: { width: 1536, height: 1050 } });
   page = await context.newPage();
+  // A primeira navegação compila as rotas do Next em modo de desenvolvimento.
+  page.setDefaultNavigationTimeout(120000);
   page.on("pageerror", (e) => errors.push(`[${page.url()}] ${e.message}`));
   page.on("console", (message) => { if (message.type() === "error" && /Encountered two children|hydration|In HTML,|Cannot update a component/i.test(message.text()) && !onlyCaptureCaret(message.text())) errors.push(`[${page.url()}] ${message.text()}`); });
   context.on("request", (request) => { const url = new URL(request.url()); if (["http:", "https:"].includes(url.protocol) && !["localhost", "127.0.0.1"].includes(url.hostname) && !((calendarMode || dashboardMode) && url.hostname === "accounts.google.com")) external.push(url.origin); });

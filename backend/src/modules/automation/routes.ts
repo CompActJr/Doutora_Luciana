@@ -9,7 +9,7 @@ import { createAiProvider } from "../ai/provider.js";
 import { AccessError } from "../users/service.js";
 import { isPaused, openHandoff, phoneKey, touchPaused } from "../handoffs/service.js";
 import { contentId } from "../content/validation.js";
-import { registerRuntimeRoutes } from "./runtime.js";
+import { createAutomationRuntime, registerRuntimeRoutes } from "./runtime.js";
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
@@ -82,6 +82,8 @@ export async function registerAutomationRoutes(app: FastifyInstance, services: A
     if (!parsed.success) return reply.code(400).send({ message: "Mensagem inválida." });
     const input = parsed.data;
     if (!isAllowedNumber(env.WHATSAPP_TEST_ALLOWED_NUMBERS, input.from)) return { action: "ignore" as const };
+    const settings=await database.automationSettings.findUnique({where:{id:"clinic"}});
+    if(settings && !createAutomationRuntime(services).allowed(settings,input.from))return {action:"ignore"};
     // A doutora assumiu: nenhuma resposta automática, nem para áudio ou imagem.
     const paused = await touchPaused(database, input.from, env.APP_ORIGIN);
     if (paused) return { action: "ignore", ...paused };

@@ -5,6 +5,8 @@ import type { GoogleEvent } from "../calendar/google.js";
 
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 export const schedulingPolicySchema = z.strictObject({
+  audience: z.enum(["test", "all"]).optional(),
+  ignoredNumbers: z.array(z.string().regex(/^\d{10,15}$/)).max(200).optional(),
   durationMinutes: z.number().int().min(15).max(240),
   horizonDays: z.number().int().min(1).max(90),
   minimumNoticeMinutes: z.number().int().min(0).max(10080),

@@ -36,11 +36,11 @@ export function IntegrationsWorkspace() {
       <AppCard role="region" aria-labelledby="whatsapp-heading" className="gap-0 p-[26px]">
         <div className="flex flex-wrap items-start justify-between gap-2"><span className="grid size-14 place-items-center rounded-field bg-ivory"><IntegrationLogo integration="whatsapp" decorative className="size-8" /></span><StatusBadge status={whatsapp.badge} dot>{whatsapp.badgeLabel}</StatusBadge></div>
         <h2 id="whatsapp-heading" className="mt-5 text-xl font-extrabold">WhatsApp</h2><p className="mt-1 text-sm text-ink-soft">Atendimento real aos pacientes, via n8n</p>
-        <dl className="mt-5 overflow-hidden rounded-field bg-ivory text-sm [&>div]:flex [&>div]:flex-wrap [&>div]:justify-between [&>div]:gap-2 [&>div]:px-4 [&>div]:py-3 [&>div+div]:border-t [&>div+div]:border-line [&_dt]:text-ink-soft [&_dd]:font-bold"><div><dt>Número</dt><dd>{connection?.numberEnding ? `Final ${connection.numberEnding}` : "Indisponível"}</dd></div><div><dt>Automação n8n</dt><dd>{!connection?.provider ? "Em preparação" : connection.testMode ? "Modo de teste" : "Sem números liberados"}</dd></div><div><dt>Última resposta enviada</dt><dd>Indisponível</dd></div></dl>
+        <dl className="mt-5 overflow-hidden rounded-field bg-ivory text-sm [&>div]:flex [&>div]:flex-wrap [&>div]:justify-between [&>div]:gap-2 [&>div]:px-4 [&>div]:py-3 [&>div+div]:border-t [&>div+div]:border-line [&_dt]:text-ink-soft [&_dd]:font-bold"><div><dt>Número</dt><dd>{connection?.numberEnding ? `Final ${connection.numberEnding}` : "Indisponível"}</dd></div><div><dt>Automação n8n</dt><dd>{!connection?.provider ? "Em preparação" : connection.mode==="off"?"Desligada":connection.mode==="all"?"Todos, exceto ignorados":"Modo de teste"}</dd></div><div><dt>Última resposta enviada</dt><dd>Indisponível</dd></div></dl>
         <p className="mt-3 text-xs text-ink-soft" role="status">{connection && !connection.provider ? "O atendimento pelo WhatsApp ainda não foi ativado." : whatsapp.detail}</p>
         <Button asChild variant="secondary" className="mt-5 w-full"><Link href="/simulador">Testar no simulador</Link></Button>
       </AppCard>
     </div>
-    <AutomationSettings />
+    <AutomationSettings onSaved={()=>setRefresh(n=>n+1)} hasTestNumbers={connection?.testMode} />
   </div>;
 }

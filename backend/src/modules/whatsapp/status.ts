@@ -27,10 +27,12 @@ export async function readWhatsappStatus(env: Environment, transport: typeof fet
   }
 }
 
-export async function registerWhatsappRoutes(app: FastifyInstance, { env, currentUser, transport }: { env: Environment; currentUser: (request: FastifyRequest) => Promise<unknown>; transport?: typeof fetch }) {
+export async function registerWhatsappRoutes(app: FastifyInstance, { database, env, currentUser, transport }: { database: import("../auth/routes.js").AuthServices["database"]; env: Environment; currentUser: (request: FastifyRequest) => Promise<unknown>; transport?: typeof fetch }) {
   app.get("/api/v1/whatsapp/status", async (request, reply) => {
     await currentUser(request);
     reply.header("Cache-Control", "no-store");
-    return readWhatsappStatus(env, transport);
+    const [status,settings]=await Promise.all([readWhatsappStatus(env,transport),database.automationSettings.findUnique({where:{id:"clinic"},select:{enabled:true,policy:true}})]);
+    const mode=!settings?.enabled?"off":(settings.policy as {audience?:string})?.audience==="all"?"all":"test";
+    return {...status,mode};
   });
 }

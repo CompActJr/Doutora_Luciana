@@ -9,6 +9,9 @@ const calls=[];const result={action:"reply",text:"Resposta inteiramente fictíci
 if(process.argv.includes("--alert"))result.alert={id:randomUUID(),number:"5511900000001",text:"Aviso fictício à doutora"};
 const server=createServer(async(req,res)=>{let raw="";for await(const chunk of req)raw+=chunk;const body=raw?JSON.parse(raw):{};calls.push({path:req.url,body});res.setHeader("content-type","application/json");
  const path=req.url;
+ if(process.argv.includes("--outage") && (path.endsWith("/messages")||path.endsWith("/process")) && !body.panelFailure){
+   res.writeHead(503);res.end("{}");return;
+ }
  res.end(JSON.stringify(path.endsWith("/messages")?{accepted:true,id:job,waitSeconds:1}:path.endsWith("/process")||path.endsWith("/claim")?result:path.includes("/message/sendText/")?{key:{id:"FICTITIOUS-OUT"}}:{success:true}));
 });
 await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(3102,"0.0.0.0",resolve);});
@@ -18,14 +21,13 @@ const first=workflow.nodes.find(n=>n.name==="Validar entrada");first.parameters.
 for(const n of workflow.nodes){delete n.credentials;if(n.type.endsWith(".httpRequest")){n.parameters.authentication="none";delete n.parameters.genericAuthType;n.parameters.url=n.parameters.url.replaceAll("http://backend:3001","http://host.docker.internal:3102").replaceAll("http://evolution:8080","http://host.docker.internal:3102");}}
 const bridge=String.raw`const fs=require('node:fs'),{spawnSync}=require('node:child_process');const p=JSON.parse(fs.readFileSync(0,'utf8'));const file='/tmp/'+p.id+'.json';let phase='import';try{fs.writeFileSync(file,JSON.stringify([p]),{mode:0o600});const env={...process.env,N8N_LOG_LEVEL:'info',N8N_RUNNERS_BROKER_PORT:String(require('node:crypto').randomInt(20000,30000))};for(const args of [['import:workflow','--input='+file,'--activeState=false'],['execute','--id='+p.id,'--raw']]){const r=spawnSync('n8n',args,{encoding:'utf8',timeout:90000,env,maxBuffer:8*1024*1024});if(r.error||r.status!==0){console.log(JSON.stringify({ok:false,phase,diagnostic:(r.stdout+r.stderr).replace(/http[^\s"']+/g,'[url]').slice(-2500)}));process.exitCode=1;break;}phase='execute';}if(!process.exitCode)console.log(JSON.stringify({ok:true}));}finally{fs.rmSync(file,{force:true});}`;
 try{
- const child=execFile("docker",["exec","-i","dra-dev-n8n-1","node","-e",bridge],{encoding:"utf8",timeout:200000,maxBuffer:8*1024*1024,windowsHide:true},()=>{});
+ const child=execFile("docker",["run","--rm","--pull=never","-i","-e","N8N_DIAGNOSTICS_ENABLED=false","-e","N8N_VERSION_NOTIFICATIONS_ENABLED=false","--entrypoint","node","docker.n8n.io/n8nio/n8n:2.46.6","-e",bridge],{encoding:"utf8",timeout:200000,maxBuffer:8*1024*1024,windowsHide:true},()=>{});
  let stdout="",stderr="";child.stdout.on("data",v=>stdout+=v);child.stderr.on("data",v=>stderr+=v);child.stdin.end(JSON.stringify(workflow));
  const status=await new Promise(resolve=>child.on("close",resolve));assert.equal(status,0,stdout.slice(-3000)+stderr.slice(-500));assert.ok(JSON.parse(stdout.trim().split("\n").at(-1)).ok);
+ if(process.argv.includes("--outage"))assert.equal(calls.filter(v=>v.body.panelFailure).length,2);
  assert.ok(calls.some(v=>v.path.endsWith("/messages")));assert.ok(calls.some(v=>v.path.endsWith("/claim")));assert.equal(calls.filter(v=>v.path.includes("/message/sendText/")).length,result.alert?2:1);assert.ok(calls.some(v=>v.path.endsWith("/sent")&&v.body.messageId==="FICTITIOUS-OUT"));
  if(result.alert)assert.ok(calls.some(v=>v.path.includes("/alerts/")&&v.path.endsWith("/sent")));
  console.log(JSON.stringify({passed:true,n8n:"real",api:"fixture",evolution:"fixture",calls:calls.map(v=>v.path.replace(job,"[id]")),externalActions:0}));
 }finally{
  await new Promise(r=>server.close(r));
- const sql=`DELETE FROM execution_entity WHERE "workflowId"='${id}'; DELETE FROM workflow_entity WHERE id='${id}';`;
- const child=execFile("docker",["exec","-i","dra-dev-postgres-1","psql","-U","postgres","-d","n8n","-X","-v","ON_ERROR_STOP=1"],{windowsHide:true},()=>{});child.stdin.end(sql);await new Promise(r=>child.on("close",r));
 }
