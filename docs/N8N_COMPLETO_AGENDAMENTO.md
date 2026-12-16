@@ -11,13 +11,14 @@ pelo Git: principal, aviso de erro, limpeza de memória e sete subworkflows.
 Hashes em `n8n/workflows/completo/manifest.json`. Backups privados anteriores à
 migration/importação em `backups/local/automation-2026-12-15/`.
 
-As versões adaptadas ficam em `n8n/workflows/completo/`. Não contêm credenciais,
-contatos, prompt privado, planilha ou ID fixo de agenda. O principal coordena
-entrada, fila, espera, processamento, reserva de entrega, envio e confirmação.
-A classificação IA e as regras de agenda pertencem à API. Os seis subfluxos de
-agenda chamam os mesmos serviços para consultar/preparar operações; encaminhar
-usa a pausa do painel. O principal chama o serviço diretamente na API, sem
-duplicar um agente ou prompt no n8n. A limpeza chama a API em vez de executar
+As versões adaptadas ficam em `n8n/workflows/completo/`. O inventário no
+`manifest.json` associa cada posição e tipo de nó original ao destino da adaptação.
+O principal enfileira a entrada e solicita um plano à API. Um Switch seleciona
+um dos sete filhos e aguarda seu retorno. Só o principal envia mensagens.
+Os seis filhos de agenda solicitam leitura, proposta ou execução confirmada.
+O sétimo solicita a pausa e prepara o aviso. A API guarda os parâmetros e o
+resultado, verifica a autorização e finaliza a memória antes da reserva de entrega.
+Assuntos gerais seguem direto para a finalização. A limpeza chama a API em vez de executar
 SQL de exclusão sobre tabelas externas. O aviso usa texto fixo sem detalhes de erro.
 
 Não se executou o prompt/código dos originais. Redis e a memória PostgreSQL
@@ -116,15 +117,33 @@ corepack pnpm run n8n:setup:complete -- --activate-test
 node scripts/test-complete-workflows.mjs
 ```
 
-O instalador fixa o projeto `dra-dev`, não usa servidor de produção e transmite
-segredos por stdin. Autenticação de entrada usa Header Auth próprio, configurado
+A versão de coordenação de 15/12 exige a migration aditiva
+`20261215000400_workflow_commands`, cliente Prisma regenerado e os novos exports
+junto da API correspondente. A tabela `automation_command` vincula o lote à
+execução pai e ao filho, com fase, revisão, concessão de 180 segundos e resultado.
+Uma operação pendente por conversa. A expiração do lote remove seu comando em cascata.
+A recuperação retoma o passo persistido e mantém envios incertos para revisão.
+
+Na versão 2.46.6, a publicação por CLI grava `activeVersionId`. O Compose usa
+`N8N_USE_WORKFLOW_PUBLICATION_SERVICE=false` para os filhos lerem essa versão.
+Só reiniciar um contêiner anterior não atualiza o ambiente. Na troca autorizada,
+suspender a entrada, conferir operações pendentes e envios incertos, aplicar a
+migration e atualizar a API e o contêiner n8n. Importar dependências antes do
+principal. O instalador publica cada filho antes de ativar o principal de teste.
+Validar com número e agenda de teste. Para voltar, suspender entradas e restaurar
+a revisão anterior da API e dos workflows em conjunto, sem reproduzir entregas
+ou gravações incertas. Manter a migration aditiva e os dados.
+
+Por padrão, o instalador usa o projeto `dra-dev` e transmite segredos por stdin.
+`--check-production` só verifica os vínculos em memória. A preparação de produção
+é separada e importa os fluxos inativos. Autenticação de entrada usa Header Auth próprio, configurado
 no webhook da Evolution. O endereço é privado e diferente do teste anterior.
 Credenciais ficam cifradas no n8n, ausentes dos exports. Os oito fluxos bloqueados
 de novembro permanecem preservados. Não executar o instalador antigo da Evolution
 para atualizar estes fluxos: ele voltaria o webhook para o ensaio anterior.
 
 Rotas de serviço novas (Bearer n8n, sem Origin/cookies): `/automation/whatsapp/messages`,
-`process`, `recover`, `tool`, `handoff`, `cleanup`, `error`, `delivery/:id/claim` e
+`plan`, `commands/:commandId/execute`, `finalize`, `recover`, `cleanup`, `error`, `delivery/:id/claim` e
 `delivery/:id/sent`. Rotas de painel: GET/PUT `/automation-settings` e PUT
 `/calendar/events/:id/whatsapp`. Todas sob `/api/v1`.
 
@@ -132,7 +151,24 @@ O simulador continua sem ações externas. Para exercitar o agendamento real, us
 o WhatsApp autorizado e uma agenda própria de testes selecionada no painel.
 O agendamento não ativa lembretes automáticos, PDFs, áudio ou a API oficial Meta.
 
-## Evidências
+## Coordenação por subworkflow validada em 15/12/2026
+
+`corepack pnpm run test:automation:e2e` passou nos 38 testes. Com uma execução
+principal e sete filhos distintos, a API real e o banco isolado confirmaram as
+leituras, a gravação após Sim para cada uma das quatro operações e a pausa.
+O teste preparou propostas fictícias antes de enviar as quatro confirmações.
+Foram duas classificações de IA simuladas e seis listagens de eventos no provedor
+fictício. O teste independente de falha da API também usou um n8n descartável.
+Nenhuma mensagem real foi enviada.
+
+Na regressão, a comparação de horários livres com o mesmo provedor fictício
+mediu 28 ms na sequência direta de classificação e consulta e 222 ms no ciclo
+com fila e comandos pela API. Ambos fizeram uma classificação e duas listagens.
+A medição exclui a inicialização do n8n e não estima latência em produção.
+A suíte geral teve 128 aprovações e dois testes pulados (SMTP e n8n legado).
+A migration e os novos workflows foram exercitados apenas em ambientes descartáveis.
+
+## Evidências anteriores à coordenação por subworkflow
 
 - Cliente Prisma gerado e schema validado; migration aplicada localmente após backup.
 - Tipagem nos três workspaces e lint frontend aprovados nas primeiras rodadas.
