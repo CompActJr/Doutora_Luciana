@@ -24,9 +24,23 @@ export const pendingSchema = z.strictObject({
 export type PendingBooking = z.infer<typeof pendingSchema>;
 export const patientKey = (secret: string, key: string) => createHmac("sha256", secret).update(key).digest("hex");
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+export function informationOnly(text: string) {
+  const value = text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  if (/\b(nao quero|nao e para|estou pensando em|se eu)\s+(cancelar|remarcar|reagendar|agendar|confirmar|desmarcar)\b/.test(value)) return true;
+  return /\b(quanto tempo|quanto custa|qual o valor|como funciona|politica de|com que antecedencia|quantas horas|ate quando)\b/.test(value)
+    || (/\b(prazo|antecedencia|multa|taxa)\b/.test(value) && (value.includes("?") || /\b(qual|quais|quanto|tem|existe|saber)\b/.test(value)));
+}
+
+export class NoticeExpired extends AccessError {
+  constructor(hours: number) {
+    super(409, 'Faltam menos de ' + hours + 'h para a consulta. Não alterei seu horário. Vou encaminhar seu pedido à Dra. Luciana.');
+  }
+}
+
 export function affirmative(text:string,action?:PendingBooking["action"]){
   const answer=text.trim().toLowerCase().replace(/[.!\s]+$/,"");
-  if(["sim","confirmo","confirmar","pode confirmar"].includes(answer))return true;
+  if (["sim","confirmo"].includes(answer)) return true;
+  if (["confirmar","pode confirmar"].includes(answer)) return action !== "cancel" && action !== "reschedule";
   return action!==undefined&&answer===({book:"pode agendar",confirm:"pode confirmar",cancel:"pode cancelar",reschedule:"pode remarcar"})[action];
 }
 export const negative = (text: string) => /^(n[aã]o|desisto|deixa pra l[aá]|n[aã]o confirmar)[.!\s]*$/i.test(text.trim());
@@ -79,10 +93,6 @@ export function createScheduling(database: Database, env: Environment, google?: 
       return {outcome:slots.length?undefined:"empty",text:slots.length ? `Horários disponíveis (${c.timeZone}):\n${slots.slice(0,3).map(v=>label(v,c.timeZone)).join("\n")}\nQual você prefere? A reserva depende de nova verificação.` : "Não há horários disponíveis nessa data dentro do expediente e da antecedência configurados. Qual outra data você prefere?"};
     }
     if (!["book","reschedule","cancel","confirm"].includes(d.action)) return {text:"Qual operação deseja realizar?"};
-    if(["book","reschedule"].includes(d.action)&&!d.start){
-      if(d.date)return prepare({...d,action:"availability"},owner,operationId);
-      return {text:"Para qual data você gostaria de consultar horários?"};
-    }
     let source: GoogleEvent | undefined;
     if (d.action !== "book") {
       if (!d.eventId) {
@@ -92,7 +102,11 @@ export function createScheduling(database: Database, env: Environment, google?: 
       }
       source = await google.event(token,c.calendarId,d.eventId);
       if (!owned(source,owner) || !publicAppointment(source).editable || source.status === "cancelled" || ["cancelled","no_show"].includes(readAppointmentStatus(source).appointmentStatus??"") || Date.parse(source.start.dateTime!) <= Date.now()) throw new AccessError(409,"Não foi possível alterar esta consulta automaticamente. A doutora precisa conferir.");
-      if (["cancel","reschedule"].includes(d.action) && Date.parse(source.start.dateTime!) - Date.now() < policy.cancellationNoticeHours*3600000) throw new AccessError(409,"Essa alteração está dentro do prazo de antecedência definido pela doutora. Vou pedir ajuda a ela.");
+      if (["cancel","reschedule"].includes(d.action) && Date.parse(source.start.dateTime!) - Date.now() < policy.cancellationNoticeHours*3600000) throw new NoticeExpired(policy.cancellationNoticeHours);
+    }
+    if(["book","reschedule"].includes(d.action)&&!d.start){
+      if(d.date)return prepare({...d,action:"availability"},owner,operationId);
+      return {text:"Para qual data você gostaria de consultar horários?"};
     }
     const start = ["book","reschedule"].includes(d.action) ? localToInstant(z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/).parse(d.start),c.timeZone).toISOString() : source!.start.dateTime!;
     if (["book","reschedule"].includes(d.action)) {
@@ -103,7 +117,9 @@ export function createScheduling(database: Database, env: Environment, google?: 
     }
     const action = d.action as PendingBooking["action"];
     const pending: PendingBooking = {action,eventId:source?.id??"",etag:source?.etag??"",start,name:d.name.trim(),operationId,revision:c.revision,generation:c.generation,calendarId:c.calendarId,policyRevision:s.revision,expiresAt:Date.now()+10*60000};
-    const verb = {book:"agendar uma consulta",reschedule:"remarcar sua consulta",cancel:"cancelar sua consulta",confirm:"confirmar sua presença"}[action];
+    if (action === "cancel") return {text: "Você confirma que deseja cancelar a consulta de " + label(start,c.timeZone) + "? Responda apenas Sim ou Não.", pending};
+    if (action === "reschedule") return {text: "Você confirma que deseja remarcar a consulta de " + label(source!.start.dateTime!,c.timeZone) + " para " + label(start,c.timeZone) + "? Responda apenas Sim ou Não.", pending};
+    const verb = {book:"agendar uma consulta",confirm:"confirmar sua presença"}[action];
     return {text:`Você confirma que deseja ${verb} para ${label(start,c.timeZone)}${action === "book" ? `, com duração de ${policy.durationMinutes} minutos, em nome de ${pending.name}` : ""}? Responda apenas Sim ou Não.`,pending};
   }
   async function commit(raw: unknown, owner: string, beforeWrite?: (tx: Prisma.TransactionClient) => Promise<void>) {
@@ -133,7 +149,7 @@ export function createScheduling(database: Database, env: Environment, google?: 
         if(!slotsForDay(date,c.timeZone,policy,events,new Date(),source?.id).includes(p.start)) throw new AccessError(409,"O horário foi ocupado ou deixou de estar disponível. Escolha outro horário.");
       }
       if (source && Date.parse(source.start.dateTime!) <= Date.now()) throw new AccessError(409,"A consulta já começou. A doutora precisa conferir.");
-      if (source && ["cancel","reschedule"].includes(p.action) && Date.parse(source.start.dateTime!)-Date.now()<policy.cancellationNoticeHours*3600000) throw new AccessError(409,"A antecedência para alterar a consulta expirou. A doutora precisa conferir.");
+      if (source && ["cancel","reschedule"].includes(p.action) && Date.parse(source.start.dateTime!)-Date.now()<policy.cancellationNoticeHours*3600000) throw new NoticeExpired(policy.cancellationNoticeHours);
       await beforeWrite?.(tx);
       try {
       if(p.action === "book") {

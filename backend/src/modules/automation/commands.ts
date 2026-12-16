@@ -5,7 +5,7 @@ import { Prisma, type AutomationCommand } from "../../generated/prisma/client.js
 import type { AuthServices } from "../auth/routes.js";
 import { AccessError } from "../users/service.js";
 import { openHandoff, isPaused } from "../handoffs/service.js";
-import { createScheduling, type CalendarDecision, type PendingBooking } from "./scheduling.js";
+import { NoticeExpired, createScheduling, type CalendarDecision, type PendingBooking } from "./scheduling.js";
 
 export const failureText="Não consegui concluir seu pedido agora. Vou deixar a conversa para a Dra. Luciana conferir.";
 export type Result = {action:"reply"|"ignore";text?:string;versionId?:string|null;handoff?:boolean;alert?:{id:string;number:string;text:string};deliveryId?:string;number?:string};
@@ -108,7 +108,11 @@ export function coordinator(database:Database,scheduling:ReturnType<typeof creat
         if(!await matches(ctx))stale();
       }catch(e){
         ctx.pending=null;
-        if(e instanceof AccessError && [400,409].includes(e.statusCode)&&!/(ajuda|doutora precisa|prazo|antecedência|precisa ser conectada)/i.test(e.message)){
+        if (e instanceof NoticeExpired) {
+          outcome="handoff";
+          ctx.reason="Prazo para cancelar ou remarcar encerrado";
+          ctx.result.text=e.message;
+        } else if(e instanceof AccessError && [400,409].includes(e.statusCode)&&!/(ajuda|doutora precisa|prazo|antecedência|precisa ser conectada)/i.test(e.message)){
           outcome="conflict";ctx.result.text=e.message;
         }else{
           outcome="handoff";ctx.reason="A doutora precisa conferir a operação da agenda";

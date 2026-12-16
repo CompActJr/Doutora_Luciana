@@ -60,3 +60,15 @@ test("IA recebe a lista em uso inteira enquanto é pequena, com rótulos da tela
   assert.equal(sent.conversa[0].content, "Onde fica?"); assert.ok(!input.includes("RASCUNHO"));
   assert.deepEqual(answer.sources?.map((item) => item.id), ["8"]);
 });
+
+test("saudação fica na primeira resposta e a continuação não repete a apresentação", async () => {
+  const history = [...user("Oi"), {role:"assistant" as const, content:settings.introduction}, ...user("E a consulta?")];
+  for (const greeting of [settings.introduction, "Oi!", "Olá!", "Bom dia,"]) {
+    const result = await respond(snapshot, history, "openai", {model:"fake",generate:async input=>{
+      assert.ok(!input.instructions.includes(settings.introduction));
+      assert.match(input.instructions,/sem saudação/);
+      return aiReply(greeting+" Começa com uma conversa.");
+    }});
+    assert.equal(result.content,"Começa com uma conversa.");
+  }
+});

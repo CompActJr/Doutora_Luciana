@@ -7,7 +7,7 @@ import { readEnvironment } from "../../src/config/env.js";
 import { createCalendarFixture } from "../fixtures/calendar-provider.js";
 import { encryptToken } from "../../src/modules/calendar/crypto.js";
 import { createScheduling, patientKey } from "../../src/modules/automation/scheduling.js";
-import { datePlus, emptyPolicy, localDate } from "../../src/modules/automation/policy.js";
+import { datePlus, emptyPolicy, localDate, schedulingPolicySchema } from "../../src/modules/automation/policy.js";
 import { readAppointmentStatus } from "../../src/modules/calendar/appointment-status.js";
 import { createAutomationRuntime } from "../../src/modules/automation/runtime.js";
 import { createApp } from "../../src/app.js";
@@ -212,6 +212,57 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     assert.deepEqual(Object.keys(p).sort(),["commandId","operation","phase","protocolVersion","runId"]);
     return p;
   };
+  await t.test("histórico evita nova saudação até vencerem 24 horas de inatividade",async()=>{
+    const from="5511987654563";
+    const api=testRuntime({...services,aiProvider:{model:"fixture",async generate(input){
+      if(input.calendarDecision)return JSON.stringify({...decision,action:"none"});
+      return JSON.stringify({mensagem:"Olá! Resposta.",passar_para_doutora:false,situacao:""});
+    }}});
+    const ask=async()=>api.process((await queue("Oi",randomUUID(),from)).id!);
+    assert.equal((await ask()).text,"Olá! Resposta.");
+    const sessionKey=patientKey(settings.identitySecret,from.slice(0,4)+from.slice(5));
+    const session=await database.automationSession.findUniqueOrThrow({where:{key:sessionKey}});
+    assert.ok(Math.abs(session.expiresAt.getTime()-Date.now()-86400000)<10000);
+    assert.equal((await ask()).text,"Resposta.");
+    await database.automationSession.update({where:{key:sessionKey},data:{expiresAt:new Date(0)}});
+    assert.equal((await ask()).text,"Olá! Resposta.");
+  });
+  await t.test("perguntar o prazo não abre proposta de cancelamento",async()=>{
+    nextDecision={...decision,action:"cancel"};
+    const p=await commandFor("Preciso cancelar, com quanto tempo preciso avisar?", "5511987654560");
+    assert.equal(p.operation,"direct");
+    await runtime.finalize(p);
+    const job=await database.automationMessage.findUniqueOrThrow({where:{id:p.runId}});
+    const session=await database.automationSession.findUniqueOrThrow({where:{key:job.sessionKey}});
+    assert.equal(session.pending,null);
+  });
+  await t.test("cancelar ou remarcar fora do prazo abre pausa e preserva a consulta, mesmo sem nova data",async()=>{
+    const previous=schedulingPolicySchema.parse((await database.automationSettings.findUniqueOrThrow({where:{id:"clinic"}})).policy);
+    await database.automationSettings.update({where:{id:"clinic"},data:{policy:{...previous,cancellationNoticeHours:120}}});
+    try {
+      for (const [i,action] of ["cancel","reschedule"].entries()) {
+        const from="551198765456"+(i+1);
+        const sessionKey=patientKey(settings.identitySecret,from.slice(0,4)+from.slice(5));
+        const booking=await scheduler.prepare({...decision,start:datePlus(date,-1)+"T"+(13+i)+":00"},sessionKey,randomUUID());
+        await scheduler.commit(booking.pending,sessionKey);
+        const event=[...fixture.records.values()].find(e=>e.extendedProperties?.private?.draPatientKey===sessionKey)!;
+        const original=structuredClone(event);
+        nextDecision={...decision,action,eventId:event.id,start:""};
+        const p=await commandFor(i?"Mesmo fora do prazo quero remarcar":"Quero cancelar",from);
+        assert.equal((await runtime.execute(p,"late")).outcome,"handoff");
+        const h=await runtime.finalize(p);
+        assert.ok("commandId" in h && h.operation==="handoff");
+        await runtime.execute(h,"transfer");
+        await runtime.finalize(h);
+        const job=await database.automationMessage.findUniqueOrThrow({where:{id:p.runId}});
+        assert.match(JSON.stringify(job.result),/menos de 120h/);
+        assert.equal(await database.whatsappHandoff.count({where:{phone:from}}),1);
+        assert.deepEqual(fixture.records.get(event.id),original);
+      }
+    } finally {
+      await database.automationSettings.update({where:{id:"clinic"},data:{policy:previous}});
+    }
+  });
   await t.test("planejar não executa e o filho não pode trocar fase, comando ou remetente",async()=>{
     nextDecision={...decision,action:"availability",date};
     const before=fixture.controls.inserted;

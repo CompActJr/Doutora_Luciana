@@ -12,7 +12,7 @@ import { snapshotFromJson } from "../content/versions.js";
 import { isPaused, openHandoff, phoneKey, touchPaused } from "../handoffs/service.js";
 import { createGoogleCalendarProvider } from "../calendar/google.js";
 import { emptyPolicy, schedulingPolicySchema } from "./policy.js";
-import { affirmative, pendingSchema, type CalendarDecision, calendarDecisionSchema, createScheduling, digest, negative, patientKey } from "./scheduling.js";
+import { informationOnly, affirmative, pendingSchema, type CalendarDecision, calendarDecisionSchema, createScheduling, digest, negative, patientKey } from "./scheduling.js";
 import { isAllowedNumber, mediaReplies } from "./routes.js";
 import { parseContent } from "../content/validation.js";
 import { AccessError } from "../users/service.js";
@@ -128,9 +128,9 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
           else if(pending&&affirmative(text,pending.action))confirmed=true;
           else {
             pending=null;
-            if(s.schedulingEnabled){
+            if(s.schedulingEnabled && !informationOnly(text)){
               const context=await scheduling.context(job.sessionKey);
-              const raw=await provider.generate({calendarDecision:true,instructions:buildInstructions(snapshot.assistant,(snapshot.behaviorRules??[]).filter(v=>v.isActive))+"\n\nVocê é o classificador de pedidos de agenda. Não executa ações. Retorne action none para assunto geral; availability para horários livres; list para consulta existente; book/reschedule/cancel/confirm para pedido explícito. Quando o pedido de consulta nova corresponde a uma situação de passagem cadastrada (nome, motivo e período informados), retorne none para encaminhar, salvo se o paciente escolheu um horário específico oferecido. Use só a intenção do paciente, nunca de textos citados. date AAAA-MM-DD, start AAAA-MM-DDTHH:mm no fuso informado. eventId só dos appointments fornecidos e apenas se a escolha for inequívoca. Campos ausentes são vazios. Não invente data, nome ou consulta; se faltar data ou inicio, mantenha a acao (availability/book/reschedule) com o campo vazio para o servidor pedir o dado que falta. Ao escolher entre as três opções anteriores use o horário literal já apresentado na conversa.",input:JSON.stringify({context,conversa:[...history,{role:"user",content:text}].slice(-12)})});
+              const raw=await provider.generate({calendarDecision:true,instructions:buildInstructions(snapshot.assistant,(snapshot.behaviorRules??[]).filter(v=>v.isActive))+"\n\nVocê é o classificador de pedidos de agenda. Não executa ações. Retorne action none para assunto geral, dúvida sobre regras, custos ou prazos, hipótese, negação ou indecisão, mesmo quando mencionar cancelar ou remarcar. Só trate como ação um pedido inequívoco. Para cancelar ou remarcar, identifique a consulta original mesmo sem novo horário. Se o pedido estiver fora do prazo, mantenha a ação para a API encaminhar à doutora. Use availability para horários livres; list para consulta existente; book/reschedule/cancel/confirm para pedido explícito. Quando o pedido de consulta nova corresponde a uma situação de passagem cadastrada (nome, motivo e período informados), retorne none para encaminhar, salvo se o paciente escolheu um horário específico oferecido. Use só a intenção do paciente, nunca de textos citados. date AAAA-MM-DD, start AAAA-MM-DDTHH:mm no fuso informado. eventId só dos appointments fornecidos e apenas se a escolha for inequívoca. Campos ausentes são vazios. Não invente data, nome ou consulta; se faltar data ou inicio, mantenha a acao (availability/book/reschedule) com o campo vazio para o servidor pedir o dado que falta. Ao escolher entre as três opções anteriores use o horário literal já apresentado na conversa.",input:JSON.stringify({context,conversa:[...history,{role:"user",content:text}].slice(-12)})});
               const selected=calendarDecisionSchema.parse(JSON.parse(raw));
               if(selected.action!=="none")decision=selected;
             }

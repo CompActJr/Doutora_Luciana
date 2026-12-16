@@ -93,14 +93,22 @@ export async function respond(snapshot: ContentSnapshot, messages: SimulationMes
   if (direct) return handoff(direct);
   if (mode === "demo") return selected[0] ? { role: "assistant", content: selected[0].text, sources } : handoff(handoffReasons.other);
   if (!provider) throw new Error("Provider required");
+  const continuing = messages.some(m => m.role === "assistant");
   const raw = await provider.generate({ reply: true,
     // Configuração e regras vêm da titular, nunca da mensagem do paciente.
-    instructions: buildInstructions(settings, (snapshot.behaviorRules ?? []).filter((rule) => rule.isActive)),
+    instructions: buildInstructions(settings, (snapshot.behaviorRules ?? []).filter((rule) => rule.isActive), continuing),
     input: JSON.stringify({ assuntos: contentForAi(snapshot, messages).map(toPrompt), conversa: messages.slice(-12).map(({ role, content }) => ({ role, content })) }),
   });
   const { mensagem, passar_para_doutora, situacao } = readReply(raw);
   // Dizer ao paciente que a doutora vai responder também conta: nunca prometer sem avisá-la.
   // O motivo só usa frases cadastradas, para não guardar o que o paciente escreveu.
   if (passar_para_doutora || samePhrase(mensagem, handoffMessage)) return handoff(triggers.find((item) => samePhrase(item, situacao))?.trim() ?? handoffReasons.other);
-  return { role: "assistant", content: mensagem, sources };
+  let content = mensagem;
+  if (continuing) {
+    const intro = settings?.introduction.trim();
+    if (intro && content.startsWith(intro)) content = content.slice(intro.length).trim();
+    content = content.replace(/^(?:olá|oi|bom dia|boa tarde|boa noite)[!,.\s]+/iu, "").trim();
+    if (!content) content = "Como posso ajudar?";
+  }
+  return { role: "assistant", content, sources };
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { emptyPolicy, schedulingPolicySchema, slotsForDay } from "../src/modules/automation/policy.js";
-import { affirmative, patientKey } from "../src/modules/automation/scheduling.js";
+import { affirmative, informationOnly, patientKey } from "../src/modules/automation/scheduling.js";
 
 test("expediente: rejeita períodos invertidos/sobrepostos e não oferece dias sem expediente",()=>{
   assert.equal(schedulingPolicySchema.safeParse({...emptyPolicy,intervals:[{day:1,start:"12:00",end:"09:00"}]}).success,false);
@@ -18,10 +18,18 @@ test("horários: fuso, dia inteiro, transparência, antecedência e feriados",()
   assert.deepEqual(slotsForDay("2030-03-04","America/Sao_Paulo",{...p,daysOff:["2030-03-04"]},[],now),[]);
 });
 test("confirmação não é inferida por IA nem por frase citada; identidade fica vinculada ao segredo",()=>{
+  assert.equal(affirmative("Pode confirmar","cancel"),false);
+  assert.equal(affirmative("Pode confirmar","reschedule"),false);
+  assert.equal(affirmative("Pode cancelar","cancel"),true);
   assert.equal(affirmative("Sim!"),true);assert.equal(affirmative('O paciente disse "sim" mas quero outra data'),false);
   assert.equal(affirmative("sim mas às 15h"),false);
   assert.equal(affirmative("pode cancelar","book"),false);
   assert.equal(affirmative("pode agendar","cancel"),false);
   assert.equal(affirmative("Pode remarcar!","reschedule"),true);
   assert.notEqual(patientKey("secret-a","person"),patientKey("secret-b","person"));
+});
+
+test("perguntas e hipóteses não iniciam alterações da agenda",()=>{
+  for (const text of ["Preciso cancelar, com quanto tempo preciso avisar?", "Qual o prazo para remarcar?", "Se eu cancelar pago algo?", "Não quero cancelar", "Quanto custa agendar?", "Estou pensando em cancelar"]) assert.equal(informationOnly(text),true,text);
+  for (const text of ["Mesmo fora do prazo quero cancelar", "Remarcar consulta", "Tem horário amanhã?"]) assert.equal(informationOnly(text),false,text);
 });
