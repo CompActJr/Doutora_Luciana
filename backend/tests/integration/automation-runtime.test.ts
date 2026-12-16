@@ -16,6 +16,20 @@ import { createTestOwner } from "../fixtures/owner.js";
 import { fingerprint } from "../../src/modules/content/versions.js";
 import type { ContentSnapshot } from "@dra/contracts";
 
+function testRuntime(services:Parameters<typeof createAutomationRuntime>[0]){
+  const runtime=createAutomationRuntime(services);
+  async function process(id:string,panelFailure=false):Promise<import("../../src/modules/automation/commands.js").Result>{
+    let next=await runtime.plan(id,"test",panelFailure);
+    while("commandId" in next){
+      if(next.operation!=="direct")await runtime.execute(next,"test-child");
+      next=await runtime.finalize(next);
+    }
+    const row=await services.database.automationMessage.findUnique({where:{id}});
+    return next.operation==="deliver"&&row?.state==="ready"?row.result as unknown as import("../../src/modules/automation/commands.js").Result:{action:"ignore"};
+  }
+  return {...runtime,process};
+}
+
 test("automação completa: agenda do painel, confirmação, isolamento, concorrência e memória",async t=>{
   const url=process.env.TEST_DATABASE_URL!;assert.match(new URL(url).pathname,/^\/dra_auth_test_/);
   const database=createDatabase(url),fixture=createCalendarFixture(),token=randomBytes(32).toString("hex");
@@ -80,7 +94,7 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     const p=await scheduler.prepare({...decision,action:"cancel",eventId:id},key,"etag");fixture.records.get(id)!.etag='"changed"';await assert.rejects(scheduler.commit(p.pending,key),/consulta mudou/);
     const q=await scheduler.prepare({...decision,action:"cancel",eventId:id},key,"policy");await database.automationSettings.update({where:{id:"clinic"},data:{revision:{increment:1}}});await assert.rejects(scheduler.commit(q.pending,key),/regras mudaram/);
   });
-  const runtime=createAutomationRuntime(services);
+  const runtime=testRuntime(services);
   const queue=async(text:string,messageId:string=randomUUID(),from="5511987654321")=>{const r=await runtime.enqueue({from,messageId,text});if("id"in r)await database.automationMessage.update({where:{id:r.id},data:{availableAt:new Date(0)}});return r;};
   await t.test("token de serviço obrigatório e sessão não libera ações",async()=>{
     assert.equal((await app.inject({method:"POST",url:"/api/v1/automation/whatsapp/messages",payload:{from:"5511987654321",messageId:"one",text:"oi"}})).statusCode,401);
@@ -165,7 +179,7 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     await database.handoffAlert.create({data:{phone:"5521912345678"}});
     for(const [i,fault] of ["ingress","process","429","timeout","json"].entries()){
       const from="551198765440"+i;
-      const api=createAutomationRuntime({...services,aiProvider:{model:"fixture",async generate(){
+      const api=testRuntime({...services,aiProvider:{model:"fixture",async generate(){
         if(fault==="json")return "{";
         if(fault==="429")throw new AccessError(429,"private");
         throw new Error("timeout");
@@ -174,7 +188,7 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
       await database.automationMessage.update({where:{id:job.id},data:{availableAt:new Date(0)}});
       const result=await api.process(job.id!,fault==="process");
       assert.ok(result.alert?.id);assert.match(result.text!,/Não consegui/);
-      assert.equal((await api.process(job.id!)).action,"ignore");
+      assert.equal((await api.plan(job.id!,"retry")).operation,"deliver");
       const claim=()=>app.inject({method:"POST",url:"/api/v1/automation/whatsapp/delivery/"+job.id+"/claim",headers:{authorization:"Bearer "+token},payload:{}});
       assert.ok((await claim()).json().alert);assert.deepEqual((await claim()).json(),{action:"ignore"});
     }
@@ -191,6 +205,137 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
       assert.ok(!JSON.stringify(session.history).includes("paciente-"+(1-i)));
     }
   });
+  const commandFor=async(text:string,from="5511987654590")=>{
+    const q=await queue(text,randomUUID(),from);
+    const p=await runtime.plan(q.id!,"parent-1");
+    assert.ok("commandId" in p);
+    assert.deepEqual(Object.keys(p).sort(),["commandId","operation","phase","protocolVersion","runId"]);
+    return p;
+  };
+  await t.test("planejar não executa e o filho não pode trocar fase, comando ou remetente",async()=>{
+    nextDecision={...decision,action:"availability",date};
+    const before=fixture.controls.inserted;
+    const p=await commandFor("Horários?");
+    assert.equal(p.phase,"read");
+    assert.deepEqual(await runtime.plan(p.runId,"retry"),p);
+    await assert.rejects(runtime.finalize(p));
+    await assert.rejects(runtime.execute({...p,operation:"book"},"child"));
+    await assert.rejects(runtime.execute({...p,phase:"commit"},"child"));
+    await assert.rejects(runtime.execute({...p,commandId:randomUUID()},"child"));
+    const request=(payload:object)=>app.inject({method:"POST",url:"/api/v1/automation/whatsapp/commands/"+p.commandId+"/execute",headers:{authorization:"Bearer "+token},payload});
+    assert.equal((await request({...p,childId:"child",from:"5511987654591"})).statusCode,400);
+    await database.automationCommand.update({where:{runId:p.runId},data:{leaseUntil:new Date(Date.now()+30000)}});
+    await assert.rejects(runtime.execute(p,"busy"));
+    await database.automationCommand.update({where:{runId:p.runId},data:{leaseUntil:new Date(0)}});
+    const n=calls;
+    const done=await runtime.execute(p,"child");
+    assert.equal(done.outcome,"success");
+    assert.deepEqual(await runtime.execute(p,"retry"),done);
+    assert.equal((await runtime.finalize(p)).operation,"deliver");
+    assert.equal((await runtime.finalize(p)).operation,"deliver");
+    assert.equal(calls,n);
+    assert.equal(fixture.controls.inserted,before);
+  });
+  await t.test("cada Sim volta ao filho da proposta, com recuperação após timeout de escrita",async()=>{
+    const from="5511987654592";
+    const before=fixture.controls.inserted;
+    let target="";
+    for(const action of ["book","confirm","reschedule","cancel"]){
+      nextDecision={...decision,action,eventId:target,start:date+(action==="reschedule"?"T17:00":"T16:00")};
+      const prep=await commandFor("Solicitação "+action,from);
+      assert.equal(prep.phase,"prepare");assert.equal(prep.operation,action);
+      assert.equal((await runtime.execute(prep,"prepare")).outcome,"success");
+      await runtime.finalize(prep);
+      const n=calls;
+      const commit=await commandFor("Sim",from);
+      assert.equal(commit.phase,"commit");assert.equal(commit.operation,action);
+      assert.equal(fixture.controls.inserted,before+(action==="book"?0:1));
+      if(action==="book")fixture.controls.failAfterInsert=true;
+      else fixture.controls.failAfterUpdate=true;
+      const attempts=await Promise.allSettled([runtime.execute(commit,"commit"),runtime.execute(commit,"retry")]);
+      assert.ok(attempts.some(r=>r.status==="fulfilled"&&r.value.outcome==="success"));
+      assert.equal((await runtime.execute(commit,"replay")).outcome,"success");
+      await runtime.finalize(commit);
+      assert.equal(calls,n);assert.equal(fixture.controls.inserted,before+1);
+      if(!target)target=[...fixture.records.values()].find(e=>e.extendedProperties?.private?.draPatientKey===patientKey(settings.identitySecret,"551187654592"))!.id;
+      const ev=fixture.records.get(target)!;
+      assert.equal(readAppointmentStatus(ev).appointmentStatus,action==="confirm"?"confirmed":action==="cancel"?"cancelled":"waiting");
+      if(action==="cancel")assert.equal(ev.transparency,"transparent");
+    }
+  });
+  await t.test("troca de agenda e intervenção manual invalidam a fase pendente",async()=>{
+    nextDecision={...decision,action:"list"};
+    const p=await commandFor("Minhas consultas","5511987654593");
+    await database.calendarConnection.update({where:{id:"clinic"},data:{generation:randomUUID()}});
+    assert.equal((await runtime.execute(p,"child")).outcome,"stale");
+    await runtime.finalize(p);
+    const from="5511987654594";
+    const h=await commandFor("Quero falar com a doutora",from);
+    assert.equal(h.operation,"handoff");
+    assert.equal(await database.whatsappHandoff.count({where:{phone:from}}),0);
+    const echo=await runtime.enqueue({from,fromMe:true,messageId:"manual-while-pending"});
+    await database.automationMessage.update({where:{id:echo.id},data:{availableAt:new Date(0)}});
+    await runtime.plan(echo.id!,"echo");
+    await assert.rejects(runtime.execute(h,"too-late"));
+    assert.equal((await database.whatsappHandoff.findFirstOrThrow({where:{phone:from}})).reason,"A doutora respondeu pelo celular");
+    nextDecision={action:"none",date:"",start:"",eventId:"",name:""};
+  });
+  await t.test("erro de vínculo abre pausa apenas após o filho de encaminhamento",async()=>{
+    const from="5511987654517";
+    nextDecision={...decision,action:"cancel",eventId:""};
+    const first=await commandFor("Cancelar",from);
+    assert.equal((await runtime.execute(first,"unlinked")).outcome,"handoff");
+    const second=await runtime.finalize(first);
+    assert.ok("commandId" in second&&second.operation==="handoff");
+    assert.equal(await database.whatsappHandoff.count({where:{phone:from}}),0);
+    await assert.rejects(runtime.execute(first,"replay"));
+    await runtime.execute(second,"transfer");
+    await runtime.finalize(second);
+    assert.equal(await database.whatsappHandoff.count({where:{phone:from}}),1);
+  });
+  await t.test("alterar regras ou ignorar entre fases impede a entrega e a execução",async()=>{
+    nextDecision={...decision,action:"availability",date};
+    const from="5511987654518";
+    const waiting=await commandFor("Consulta",from);
+    const old=await database.automationSettings.findUniqueOrThrow({where:{id:"clinic"}});
+    const policy=old.policy as Record<string,unknown>;
+    const update=async (numbers:string[])=>database.automationSettings.update({where:{id:"clinic"},data:{
+      revision:{increment:1},policy:JSON.parse(JSON.stringify({...policy,ignoredNumbers:numbers}))
+    }});
+    const before=usedCalendars.length;
+    await update([from]);
+    assert.equal((await runtime.execute(waiting,"ignored")).outcome,"stale");
+    assert.equal(usedCalendars.length,before);
+    assert.equal((await runtime.finalize(waiting)).operation,"ignore");
+    await update([]);
+    const executed=await commandFor("Horários",from);
+    await runtime.execute(executed,"child");
+    await update([]);
+    assert.equal((await runtime.finalize(executed)).operation,"ignore");
+  });
+  await t.test("leitura de horários preserva o número de chamadas do caminho direto",async()=>{
+    const from="5511987654519",owner=patientKey(settings.identitySecret,"551187654519");
+    nextDecision={...decision,action:"availability",date};
+    const measure=async(run:()=>Promise<void>)=>{
+      const n=calls,g=usedCalendars.length,start=performance.now();
+      await run();
+      return {ai:calls-n,lists:usedCalendars.length-g,ms:Math.round(performance.now()-start)};
+    };
+    const direct=await measure(async()=>{
+      await scheduler.context(owner);
+      const parsed=JSON.parse(await provider.generate({calendarDecision:true}));
+      await scheduler.prepare(parsed,owner,"baseline");
+    });
+    const coordinated=await measure(async()=>{
+      const ref=await commandFor("Horários?",from);
+      await runtime.execute(ref,"availability");
+      await runtime.finalize(ref);
+    });
+    assert.equal(coordinated.ai,direct.ai);
+    assert.equal(coordinated.lists,direct.lists);
+    t.diagnostic(JSON.stringify({direct,coordinated}));
+    nextDecision={action:"none",date:"",start:"",eventId:"",name:""};
+  });
   await t.test("retoma fila após interrupção longa e nunca repete envio incerto",async()=>{
     const from="5511987654477";
     const post=async(path:string,payload:object={})=>{
@@ -202,7 +347,7 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     const past=new Date(Date.now()-6*3600000);
     await database.automationMessage.update({where:{id:job.id},data:{createdAt:past,availableAt:past}});
     assert.ok((await post("recover")).ids.includes(job.id));
-    const restarted=createAutomationRuntime(services);
+    const restarted=testRuntime(services);
     assert.equal((await restarted.process(job.id!)).action,"reply");
     assert.ok((await post("recover")).ids.includes(job.id));
     const path="delivery/"+job.id+"/claim";
@@ -227,6 +372,50 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     assert.ok(pause.alertSentAt);
     assert.equal(pause.reason,"Falha no atendimento automático");
     assert.equal((await runtime.enqueue({from:pause.phone,messageId:"FICTITIOUS-IN",text:"Oi"})).accepted,false);
+  });
+  if(process.env.TEST_WORKFLOW_E2E==="true")await t.test("sete filhos com API real, quatro confirmações e Google isolado",async()=>{
+    const {runWorkflow}=await import(new URL("../../../scripts/test-complete-workflows.mjs",import.meta.url).href);
+    const day=datePlus(date,2);
+    const ops=["book","confirm","reschedule","cancel"] as const;
+    const targets:string[]=[];
+    for(const [index,action] of ops.entries()){
+      const owner=patientKey(settings.identitySecret,"55118765470"+(index+2));
+      let eventId="";
+      if(action!=="book"){
+        const prep=await scheduler.prepare({...decision,start:day+"T"+(10+index)+":00"},owner,"seed-"+action);
+        await scheduler.commit(prep.pending,owner);
+        eventId=[...fixture.records.values()].find(e=>e.extendedProperties?.private?.draPatientKey===owner)!.id;
+        targets.push(eventId);
+      }
+      const prep=await scheduler.prepare({...decision,action,eventId,start:day+(action==="book"?"T14:00":"T15:00")},owner,"seven-"+action);
+      assert.ok(prep.pending);
+      await database.automationSession.create({data:{key:owner,history:[],pending:prep.pending,expiresAt:new Date(Date.now()+600000)}});
+    }
+    const inserted=fixture.controls.inserted;
+    const baseline=usedCalendars.length;
+    const startTime=Date.now();
+    let count=0;
+    const ai={model:"fake",async generate(input:{input:string}){
+      count++;
+      return JSON.stringify({...decision,action:input.input.includes("Ver horários")?"availability":"list",date:day});
+    }};
+    const panel=createApp({logger:false,checkDatabase:async()=>{},authServices:{...services,aiProvider:ai}});
+    try{
+      const calls=await runWorkflow({seven:true,panel:(url:string,payload:object)=>panel.inject({
+        method:"POST",url,headers:{authorization:"Bearer "+token},payload,
+      })});
+      const executed=calls.filter((c:{path:string})=>c.path.endsWith("/execute"));
+      assert.equal(executed.filter((c:{body:{phase:string}})=>c.body.phase==="commit").length,4);
+      const records=await database.automationCommand.findMany({where:{runId:{in:executed.map((c:{body:{runId:string}})=>c.body.runId)}}});
+      assert.equal(new Set(records.map(c=>c.parentId)).size,1);
+      assert.equal(new Set(records.map(c=>c.childId)).size,7);
+      assert.equal(fixture.controls.inserted,inserted+1);
+      assert.equal(readAppointmentStatus(fixture.records.get(targets[0])!).appointmentStatus,"confirmed");
+      assert.equal(readAppointmentStatus(fixture.records.get(targets[1])!).appointmentStatus,"waiting");
+      assert.equal(fixture.records.get(targets[2])!.transparency,"transparent");
+      assert.equal(count,2);
+      t.diagnostic(JSON.stringify({children:records.length,classifications:count,eventLists:usedCalendars.length-baseline,elapsedMs:Date.now()-startTime}));
+    }finally{await panel.close();}
   });
   await t.test("limites por minuto e 24h com entradas simultâneas e ecos",async()=>{
     for(const [from,total] of [["5511987654455",12],["5511987654466",150]] as const){

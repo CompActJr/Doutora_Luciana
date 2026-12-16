@@ -124,3 +124,14 @@ export type AppointmentStatusIssue = "missing" | "invalid" | "schedule_changed" 
 export type Appointment = { id: string; etag: string; title: string; notes: string; start: string; end: string; allDay: boolean; recurring: boolean; editable: boolean; transparent: boolean; whatsappLinked?: boolean; appointmentStatus: AppointmentStatus | null; statusUpdatedAt: string | null; statusSource: "panel" | null; statusIssue: AppointmentStatusIssue | null };
 export type CalendarEventsResponse = { items: Appointment[]; timeZone: string; calendarId: string; connectionRevision: number; fetchedAt: string };
 export type AppointmentInput = { title: string; notes: string; startLocal: string; endLocal: string; appointmentStatus?: AppointmentStatus | null };
+
+export type AutomationOperation = "availability" | "list" | "book" | "confirm" | "reschedule" | "cancel" | "handoff";
+export type AutomationCommandRef = {
+  protocolVersion: 1;
+  runId: string;
+  commandId: string;
+  operation: AutomationOperation | "direct";
+  phase: "read" | "prepare" | "commit" | "handoff" | "direct";
+};
+export type AutomationOutcome = "success" | "missing" | "conflict" | "empty" | "handoff" | "stale";
+export type AutomationPlan = AutomationCommandRef | {operation:"ignore"|"deliver";runId:string};

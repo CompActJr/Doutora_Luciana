@@ -20,5 +20,8 @@ test("horários: fuso, dia inteiro, transparência, antecedência e feriados",()
 test("confirmação não é inferida por IA nem por frase citada; identidade fica vinculada ao segredo",()=>{
   assert.equal(affirmative("Sim!"),true);assert.equal(affirmative('O paciente disse "sim" mas quero outra data'),false);
   assert.equal(affirmative("sim mas às 15h"),false);
+  assert.equal(affirmative("pode cancelar","book"),false);
+  assert.equal(affirmative("pode agendar","cancel"),false);
+  assert.equal(affirmative("Pode remarcar!","reschedule"),true);
   assert.notEqual(patientKey("secret-a","person"),patientKey("secret-b","person"));
 });

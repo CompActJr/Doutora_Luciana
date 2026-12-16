@@ -1,7 +1,7 @@
 import type { WhatsappAlert } from "@dra/contracts";
 import type { createDatabase } from "../../plugins/database.js";
 
-type Database = ReturnType<typeof createDatabase>;
+type Database = Pick<ReturnType<typeof createDatabase>,"whatsappHandoff"|"handoffAlert">;
 
 // Variações do 9º dígito brasileiro: 55 + DDD + 9XXXXXXXX equivale a 55 + DDD + XXXXXXXX.
 export const phoneKey = (digits: string) => /^55\d{2}9\d{8}$/.test(digits) ? digits.slice(0, 4) + digits.slice(5) : digits;

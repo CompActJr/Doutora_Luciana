@@ -304,6 +304,7 @@ model AutomationSession {
 }
 
 model AutomationMessage {
+  command AutomationCommand?
   id String @id
   sessionKey String
   payload Json
@@ -315,6 +316,22 @@ model AutomationMessage {
   @@index([sessionKey, state, availableAt])
   @@index([expiresAt])
   @@map("automation_message")
+}
+
+model AutomationCommand {
+  runId String @id
+  run AutomationMessage @relation(fields:[runId],references:[id],onDelete:Cascade)
+  commandId String @unique
+  operation String
+  phase String
+  parentId String
+  childId String?
+  revision Int @default(1)
+  leaseUntil DateTime?
+  context Json
+  outcome String?
+  expiresAt DateTime
+  @@map("automation_command")
 }
 
 model CalendarConnection {

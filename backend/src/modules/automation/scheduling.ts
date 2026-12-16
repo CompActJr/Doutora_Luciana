@@ -16,7 +16,7 @@ export const calendarDecisionSchema = z.strictObject({
   date: z.string(), start: z.string(), eventId: z.string(), name: z.string().max(80),
 });
 export type CalendarDecision = z.infer<typeof calendarDecisionSchema>;
-const pendingSchema = z.strictObject({
+export const pendingSchema = z.strictObject({
   action: z.enum(["book", "reschedule", "cancel", "confirm"]), eventId: z.string(), etag: z.string(),
   start: z.string(), name: z.string(), operationId: z.string(),
   revision: z.number(), generation: z.string(), calendarId: z.string(), policyRevision: z.number(), expiresAt: z.number(),
@@ -24,7 +24,11 @@ const pendingSchema = z.strictObject({
 export type PendingBooking = z.infer<typeof pendingSchema>;
 export const patientKey = (secret: string, key: string) => createHmac("sha256", secret).update(key).digest("hex");
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-export const affirmative = (text: string) => /^(sim|confirmo|confirmar|pode confirmar|pode agendar|pode cancelar|pode remarcar)[.!\s]*$/i.test(text.trim());
+export function affirmative(text:string,action?:PendingBooking["action"]){
+  const answer=text.trim().toLowerCase().replace(/[.!\s]+$/,"");
+  if(["sim","confirmo","confirmar","pode confirmar"].includes(answer))return true;
+  return action!==undefined&&answer===({book:"pode agendar",confirm:"pode confirmar",cancel:"pode cancelar",reschedule:"pode remarcar"})[action];
+}
 export const negative = (text: string) => /^(n[aã]o|desisto|deixa pra l[aá]|n[aã]o confirmar)[.!\s]*$/i.test(text.trim());
 
 export function createScheduling(database: Database, env: Environment, google?: GoogleCalendarProvider) {
@@ -60,19 +64,19 @@ export function createScheduling(database: Database, env: Environment, google?: 
     const {c, events} = await list(owner);
     return { today: localDate(new Date(), c.timeZone), timeZone: c.timeZone, appointments: events.map(e => ({ id:e.id, start:e.start.dateTime, status:readAppointmentStatus(e).appointmentStatus })) };
   }
-  async function prepare(d: CalendarDecision, owner: string, operationId: string): Promise<{ text: string; pending?: PendingBooking }> {
+  async function prepare(d: CalendarDecision, owner: string, operationId: string): Promise<{ text: string; pending?: PendingBooking; outcome?:"empty"|"missing" }> {
     const {s,policy} = await settings();
     const {c,token,google} = await connected();
     if (d.action === "list") {
       const {events} = await list(owner);
-      return {text: events.length ? events.map(e => `Consulta em ${label(e.start.dateTime!,c.timeZone)}.`).join("\n") : "Não encontrei consulta vinculada a este WhatsApp na agenda atual. Se foi marcada por outro canal, a doutora pode conferir."};
+      return {outcome:events.length?undefined:"empty",text: events.length ? events.map(e => `Consulta em ${label(e.start.dateTime!,c.timeZone)}.`).join("\n") : "Não encontrei consulta vinculada a este WhatsApp na agenda atual. Se foi marcada por outro canal, a doutora pode conferir."};
     }
     if (d.action === "availability") {
-      if(!d.date)return {text:"Para qual data você quer consultar horários?"};
+      if(!d.date)return {outcome:"missing",text:"Para qual data você quer consultar horários?"};
       const date = z.iso.date().parse(d.date);
       const events = await google.events(token,c.calendarId,localToInstant(`${date}T00:00`,c.timeZone).toISOString(),localToInstant(`${datePlus(date,1)}T00:00`,c.timeZone).toISOString());
       const slots = slotsForDay(date,c.timeZone,policy,events);
-      return {text:slots.length ? `Horários disponíveis (${c.timeZone}):\n${slots.slice(0,3).map(v=>label(v,c.timeZone)).join("\n")}\nQual você prefere? A reserva depende de nova verificação.` : "Não há horários disponíveis nessa data dentro do expediente e da antecedência configurados. Qual outra data você prefere?"};
+      return {outcome:slots.length?undefined:"empty",text:slots.length ? `Horários disponíveis (${c.timeZone}):\n${slots.slice(0,3).map(v=>label(v,c.timeZone)).join("\n")}\nQual você prefere? A reserva depende de nova verificação.` : "Não há horários disponíveis nessa data dentro do expediente e da antecedência configurados. Qual outra data você prefere?"};
     }
     if (!["book","reschedule","cancel","confirm"].includes(d.action)) return {text:"Qual operação deseja realizar?"};
     if(["book","reschedule"].includes(d.action)&&!d.start){
@@ -130,12 +134,20 @@ export function createScheduling(database: Database, env: Environment, google?: 
       }
       if (source && Date.parse(source.start.dateTime!) <= Date.now()) throw new AccessError(409,"A consulta já começou. A doutora precisa conferir.");
       if (source && ["cancel","reschedule"].includes(p.action) && Date.parse(source.start.dateTime!)-Date.now()<policy.cancellationNoticeHours*3600000) throw new AccessError(409,"A antecedência para alterar a consulta expirou. A doutora precisa conferir.");
+      await beforeWrite?.(tx);
+      try {
       if(p.action === "book") {
         await google.insert(token,c.calendarId,{...body,id,summary:`Consulta - ${p.name}`.slice(0,120),description:"Agendada pela assistente do painel.",extendedProperties:{private:{draPatientKey:owner,draLastOperation:op,[appointmentStateKey]:appointmentState(id,"waiting",body)}}});
       } else {
         const status = p.action === "cancel" ? "cancelled" : p.action === "confirm" ? "confirmed" : "waiting";
         const patch=appointmentStatusPatch(source!,status,p.action === "reschedule" ? body : undefined);
         await google.update(token,c.calendarId,id,p.etag,{...(p.action === "reschedule" ? body : {}),...patch,extendedProperties:{private:{...patch.extendedProperties?.private,draLastOperation:op}}});
+      }
+      } catch(error) {
+        // Após timeout, uma leitura pelo ID determinístico pode comprovar a escrita.
+        // Nunca repetir a mutação só porque a resposta do Google não chegou.
+        const saved=await google.event(token,c.calendarId,id).catch(()=>null);
+        if(!saved||!owned(saved,owner)||saved.extendedProperties?.private?.draLastOperation!==op)throw error;
       }
       return {book:`Consulta agendada para ${label(p.start,c.timeZone)}.`,reschedule:`Consulta remarcada para ${label(p.start,c.timeZone)}.`,cancel:"Sua consulta foi cancelada. O registro permanece na agenda da doutora.",confirm:"Sua presença foi confirmada."}[p.action];
     },{maxWait:10000,timeout:90000});
