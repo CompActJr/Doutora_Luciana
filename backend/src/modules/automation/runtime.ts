@@ -9,7 +9,7 @@ import { createAiProvider } from "../ai/provider.js";
 import { buildInstructions } from "../ai/instructions.js";
 import { handoffReason, respond } from "../ai/engine.js";
 import { snapshotFromJson } from "../content/versions.js";
-import { isPaused, openHandoff, phoneKey, touchPaused } from "../handoffs/service.js";
+import { isPaused, openHandoff, phoneKey, renewPause, touchPaused } from "../handoffs/service.js";
 import { createGoogleCalendarProvider } from "../calendar/google.js";
 import { emptyPolicy, schedulingPolicySchema } from "./policy.js";
 import { informationOnly, affirmative, pendingSchema, type CalendarDecision, calendarDecisionSchema, createScheduling, digest, negative, patientKey } from "./scheduling.js";
@@ -83,7 +83,7 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
       if(current.state==="echo") {
         const ownInput=incomingSchema.parse(current.payload);
         const own=await tx.automationMessage.findFirst({where:{sessionKey:job.sessionKey,state:"sent",result:{path:["sentMessageId"],equals:ownInput.messageId}},select:{id:true}});
-        if(!own)await openHandoff(database,{from:ownInput.from,name:ownInput.name,reason:"A doutora respondeu pelo celular"},env.APP_ORIGIN);
+        if(!own && !await renewPause(tx,ownInput.from,current.createdAt))await openHandoff(tx,{from:ownInput.from,name:ownInput.name,reason:"A doutora respondeu pelo celular"},env.APP_ORIGIN);
         if(!own){
           await tx.automationSession.deleteMany({where:{key:job.sessionKey}});
           await tx.automationMessage.updateMany({where:{sessionKey:job.sessionKey,state:{in:["queued","limited","planned","executed","ready"]}},data:{state:"ignored",payload:{},result:{}}});
@@ -109,7 +109,7 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
       let decision:CalendarDecision|undefined,reason:string|undefined;
       let result:Result={action:"reply"};
       const calendar=await selection(tx);
-      const paused=await touchPaused(tx,input.from,env.APP_ORIGIN);
+      const paused=await touchPaused(tx,input.from,env.APP_ORIGIN,batch.at(-1)!.createdAt);
       if(paused)result={action:"ignore",...paused};
       else if(limited||panelFailure||messages.some(m=>m.panelFailure)){
         reason=limited?"Limite de mensagens atingido":"Falha no atendimento automático";

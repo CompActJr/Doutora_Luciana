@@ -257,8 +257,14 @@ model AiRequestWindow {
   @@map("ai_request_window")
 }
 
-// Conversa do WhatsApp que a doutora assumiu: a assistente fica parada para este
-// paciente enquanto o registro existir. Não guarda o texto das mensagens.
+model HandoffSettings {
+  id String @id @default("clinic")
+  hours Int @default(24)
+
+  @@map("handoff_settings")
+}
+
+// A pausa termina em resumeAt. Não guarda texto de mensagens.
 model WhatsappHandoff {
   id               String    @id @default(uuid())
   phoneKey         String    @unique @db.VarChar(15)
@@ -267,6 +273,7 @@ model WhatsappHandoff {
   reason           String    @db.VarChar(300)
   createdAt        DateTime  @default(now())
   lastMessageAt    DateTime?
+  resumeAt         DateTime @default(dbgenerated("(CURRENT_TIMESTAMP + '24 hours'::interval)"))
   alertRequestedAt DateTime?
   alertSentAt      DateTime?
 

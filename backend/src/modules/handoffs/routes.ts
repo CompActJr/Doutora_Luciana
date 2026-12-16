@@ -13,11 +13,24 @@ type Services = { database: ReturnType<typeof createDatabase>; currentUser: (req
 export async function registerHandoffRoutes(app: FastifyInstance, { database, currentUser }: Services) {
   app.get("/api/v1/handoffs", async (request) => {
     await currentUser(request);
-    const [items, alert] = await Promise.all([
-      database.whatsappHandoff.findMany({ orderBy: { createdAt: "asc" }, omit: { phoneKey: true } }),
+    const [items, settings, alert] = await Promise.all([
+      database.whatsappHandoff.findMany({ where: { resumeAt: { gt: new Date() } }, orderBy: { createdAt: "asc" }, omit: { phoneKey: true } }),
+      database.handoffSettings.findUnique({ where: { id: "clinic" } }),
       database.handoffAlert.findUnique({ where: { id: "clinic" } }),
     ]);
-    return { items, alertPhone: alert?.phone ?? null };
+    return { items, alertPhone: alert?.phone ?? null, resumeHours: settings?.hours ?? 24 };
+  });
+  app.put("/api/v1/handoffs/resume", async (request) => {
+    await currentUser(request);
+    const { hours } = parseContent(z.strictObject({ hours: z.number().int().min(1).max(720) }), request.body);
+    await database.$transaction(async tx => {
+      await tx.handoffSettings.update({ where: { id: "clinic" }, data: { hours } });
+      // Recalcular a partir da última interação sem reabrir pausas já encerradas.
+      await tx.$executeRaw`UPDATE "whatsapp_handoff"
+        SET "resumeAt" = COALESCE("lastMessageAt", "createdAt") + ${hours} * INTERVAL '1 hour'
+        WHERE "resumeAt" > CURRENT_TIMESTAMP`;
+    });
+    return { resumeHours: hours };
   });
   // Devolver apaga o registro: nada do paciente continua guardado aqui.
   app.post("/api/v1/handoffs/:id/release", async (request) => {
@@ -25,9 +38,10 @@ export async function registerHandoffRoutes(app: FastifyInstance, { database, cu
     const { id } = parseContent(contentId, request.params);
     parseContent(z.strictObject({}), request.body);
     await database.$transaction(async tx=>{
-      const handoff=await tx.whatsappHandoff.findUnique({where:{id}});
+      const handoff=await tx.whatsappHandoff.findUnique({where:{id,resumeAt:{gt:new Date()}}});
+      if (!handoff) return;
       const settings=await tx.automationSettings.findUnique({where:{id:"clinic"}});
-      if(handoff&&settings){const key=createHmac("sha256",settings.identitySecret).update(phoneKey(handoff.phone)).digest("hex");await tx.automationSession.deleteMany({where:{key}});}
+      if(settings){const key=createHmac("sha256",settings.identitySecret).update(phoneKey(handoff.phone)).digest("hex");await tx.automationSession.deleteMany({where:{key}});}
       await tx.whatsappHandoff.deleteMany({where:{id}});
     });
     return { success: true };

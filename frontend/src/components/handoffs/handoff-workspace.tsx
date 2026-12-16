@@ -34,16 +34,46 @@ export function HandoffWorkspace() {
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
       <section aria-label="Esperando você" className="grid min-w-0 gap-3">
         {data ? data.items.length ? <>
-          <p className="text-sm text-ink-soft">A assistente parou de responder {data.items.length === 1 ? "este paciente" : "estes pacientes"}. Responda pelo WhatsApp e, quando terminar, devolva a conversa para ela.</p>
+          <p className="text-sm text-ink-soft">A assistente parou de responder {data.items.length === 1 ? "este paciente" : "estes pacientes"}. Responda pelo WhatsApp. A conversa volta automaticamente após {data.resumeHours} h sem mensagens. Você também pode devolvê-la antes.</p>
           <ul className="grid gap-3">{data.items.map(item => <li key={item.id}><HandoffCard item={item} hasAlert={Boolean(data.alertPhone)} busy={Boolean(busy)} releasing={busy === item.id} onRelease={() => void release(item)} /></li>)}</ul>
         </> : <AppCard className="block">
           <h2 className="text-lg font-bold text-navy-900">Nenhuma conversa esperando você</h2>
           <p className="mt-2 text-sm text-ink-soft">Quando a assistente passar um paciente para você, ele aparece aqui e ela para de responder só essa conversa. As outras continuam normalmente.</p>
         </AppCard> : loading && <p role="status" className="text-sm text-ink-soft">Carregando conversas…</p>}
       </section>
-      {data && <AlertPhone key={data.alertPhone ?? ""} saved={data.alertPhone} onSaved={text => { setNotice(text); setFailure(""); reloadHandoffs(); }} />}
+      {data && <div className="grid gap-5">
+        <ResumeHours key={data.resumeHours} saved={data.resumeHours} onSaved={() => { setNotice("Prazo de retomada atualizado."); setFailure(""); reloadHandoffs(); }} />
+        <AlertPhone key={data.alertPhone ?? ""} saved={data.alertPhone} onSaved={text => { setNotice(text); setFailure(""); reloadHandoffs(); }} />
+      </div>}
     </div>
   </section>;
+}
+
+function ResumeHours({ saved, onSaved }: { saved: number; onSaved: () => void }) {
+  const [hours, setHours] = useState(String(saved));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await apiRequest("/handoffs/resume", { method: "PUT", body: JSON.stringify({ hours: Number(hours) }) });
+      onSaved();
+    } catch (cause) { setError(problem(cause)); }
+    finally { setBusy(false); }
+  }
+  return <AppCard className="block">
+    <form onSubmit={submit} className="grid gap-4" aria-label="Retomada automática">
+      <div><h2 className="text-lg font-bold text-navy-900">Retomada automática</h2>
+        <p className="mt-1 text-sm text-ink-soft">Cada mensagem sua ou do paciente reinicia o prazo. Quando ele termina, a assistente volta a responder na próxima mensagem do paciente.</p>
+      </div>
+      <Field label="Horas sem mensagens" description="De 1 a 720 horas. O novo prazo também vale para as conversas pausadas agora." error={error || undefined}>
+        {props => <Input {...props} type="number" inputMode="numeric" required min={1} max={720} step={1} disabled={busy} value={hours} onChange={event => setHours(event.target.value)} />}
+      </Field>
+      <Button className="justify-self-start" type="submit" disabled={busy || saved === Number(hours)}>{busy ? "Salvando…" : "Salvar prazo"}</Button>
+    </form>
+  </AppCard>;
 }
 
 function HandoffCard({ item, hasAlert, busy, releasing, onRelease }: { item: Handoff; hasAlert: boolean; busy: boolean; releasing: boolean; onRelease: () => void }) {
@@ -52,7 +82,8 @@ function HandoffCard({ item, hasAlert, busy, releasing, onRelease }: { item: Han
     <h2 className="text-lg font-bold break-words text-navy-900">{patientName(item)}</h2>
     {item.name && <p className="text-sm text-ink-soft">{formatPhone(item.phone)}</p>}
     <p className="mt-3 text-sm break-words text-ink"><strong>Motivo:</strong> {item.reason}</p>
-    <p className="mt-1 text-sm text-ink-soft">Esperando desde {formatMoment(item.createdAt)}.{item.lastMessageAt && ` Escreveu de novo ${formatMoment(item.lastMessageAt)}.`}</p>
+    <p className="mt-1 text-sm text-ink-soft">Esperando desde {formatMoment(item.createdAt)}.{item.lastMessageAt && ` Última mensagem ${formatMoment(item.lastMessageAt)}.`}</p>
+    <p className="mt-1 text-sm text-ink-soft">Retomada prevista {formatMoment(item.resumeAt)}.</p>
     {hasAlert && item.alertRequestedAt && <p className="mt-1 text-xs text-ink-soft">{item.alertSentAt ? `Aviso enviado ao seu WhatsApp ${formatMoment(item.alertSentAt)}.` : "O envio do aviso ao seu WhatsApp ainda não foi confirmado."}</p>}
     <div className="mt-4 flex flex-wrap gap-2">
       {href && <Button asChild><a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Abrir a conversa com ${patientName(item)} no WhatsApp`}>Abrir no WhatsApp</a></Button>}

@@ -134,7 +134,7 @@ export function AssistantWorkspace() {
           {index === 2 && <>
           {textField("schedulingInstructions", "Quando o paciente quiser marcar consulta", "Defina o que perguntar quando o agendamento automático estiver desligado ou faltar um horário. Até 2000 caracteres.", 2000)}
           {textField("triggers", "Passar a conversa para você quando o paciente", "Exemplo de situação — Quer marcar consulta e já informou nome, motivo e melhor período. Uma situação por linha, até 20. A IA entende a situação mesmo com outras palavras. Uma palavra sozinha, como “urgência”, sempre passa a conversa.", 6020, 6)}
-          {textField("handoffMessage", "O que ela diz ao passar a conversa", "O paciente recebe este texto, a conversa aparece em “Conversas” e a assistente para de responder esse paciente até você devolver. Até 3000 caracteres.", 3000)}
+          {textField("handoffMessage", "O que ela diz ao passar a conversa", "O paciente recebe este texto, a conversa aparece em “Conversas” e a assistente para de responder esse paciente até a retomada automática ou a devolução manual. Até 3000 caracteres.", 3000)}
           </>}
           {index === 3 && step === 3 && loaded && <PromptPreview input={toInput(form)} dirty={dirty} />}
 

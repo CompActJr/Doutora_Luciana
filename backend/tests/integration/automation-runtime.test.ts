@@ -150,6 +150,28 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     const n=calls;const q=await queue("Oi doutora");assert.equal((await runtime.process(q.id!)).action,"ignore");assert.equal(calls,n);
     const other=await queue("Oi",randomUUID(),"5511987654322");assert.equal((await runtime.process(other.id!)).action,"reply");
   });
+  await t.test("paciente e doutora renovam a pausa, eco do bot não renova e inatividade libera a próxima resposta",async()=>{
+    const from="5511987654321";
+    const where={phoneKey:"551187654321"};
+    const first=await database.whatsappHandoff.findUniqueOrThrow({where});
+    assert.ok(first.lastMessageAt);
+    assert.equal(first.resumeAt.getTime()-first.lastMessageAt.getTime(),86400000);
+    const echo=async(messageId:string)=>{
+      const message=await runtime.enqueue({from,fromMe:true,messageId});
+      await database.automationMessage.update({where:{id:message.id},data:{availableAt:new Date(0)}});
+      await runtime.process(message.id!);
+    };
+    await echo("doctor-again");
+    const second=await database.whatsappHandoff.findUniqueOrThrow({where});
+    assert.ok(second.resumeAt>first.resumeAt);
+    assert.equal(second.id,first.id);
+    const sent=await database.automationMessage.findFirstOrThrow({where:{state:"sent",result:{path:["sentMessageId"],equals:"bot-echo"}}});
+    await database.automationMessage.update({where:{id:sent.id},data:{result:{sentMessageId:"another-echo"}}});
+    await echo("another-echo");
+    assert.equal((await database.whatsappHandoff.findUniqueOrThrow({where})).resumeAt.getTime(),second.resumeAt.getTime());
+    await database.whatsappHandoff.update({where,data:{resumeAt:new Date(0)}});
+    assert.equal((await runtime.process((await queue("Oi de novo")).id!)).action,"reply");
+  });
   await t.test("limpeza apaga somente memória expirada",async()=>{
     await database.automationSession.create({data:{key:"expired",history:[],expiresAt:new Date(0)}});const r=await runtime.cleanup();assert.equal(r.sessions,1);assert.ok(await database.automationSession.count()>0);
   });

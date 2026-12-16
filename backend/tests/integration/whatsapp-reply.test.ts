@@ -130,6 +130,9 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
     assert.equal((await panel("PUT", "/alert", { phone: "98765" })).statusCode, 400);
     assert.deepEqual((await panel("PUT", "/alert", { phone: "(21) 91234-5678" })).json(), { alertPhone: "5521912345678" });
 
+    assert.equal((await panel("GET","")).json().resumeHours,24);
+    for (const hours of [0,1.5,721]) assert.equal((await panel("PUT","/resume",{hours})).statusCode,400);
+    assert.equal((await app.inject({method:"PUT",url:"/api/v1/handoffs/resume",headers:{origin},payload:{hours:5}})).statusCode,401);
     const trigger="Quer marcar consulta e já informou nome, motivo e melhor período";
     for(let i=0;i<3;i++){
       next=aiReply("Descartar",trigger);
@@ -173,6 +176,22 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
     assert.equal((await panel("POST", `/${items[0].id}/release`, {})).statusCode, 200);
     assert.equal(await database.whatsappHandoff.count(), 0, "devolver apaga os dados do paciente");
     assert.equal((await send(message)).json().text, "Voltei a responder.");
+
+    const opened = (await send({...message,text:"Quero falar com um humano"})).json();
+    assert.ok(opened.handoff);
+    const id = opened.alert.id;
+    await database.whatsappHandoff.update({where:{id},data:{createdAt:new Date(Date.now()-3*3600000)}});
+    assert.equal((await panel("PUT","/resume",{hours:2})).json().resumeHours,2);
+    assert.equal((await panel("GET","")).json().items.length,0);
+    assert.equal((await panel("PUT","/resume",{hours:36})).json().resumeHours,36);
+    assert.equal((await send(message)).json().text,"Voltei a responder.");
+    const reopened = (await send({...message,text:"Quero falar com um humano"})).json();
+    assert.notEqual(reopened.alert.id,id);
+    await panel("POST","/"+id+"/release",{});
+    const active = (await panel("GET","")).json().items[0];
+    assert.equal(Date.parse(active.resumeAt)-Date.parse(active.createdAt),36*3600000);
+    await panel("POST","/"+active.id+"/release",{});
+    await panel("PUT","/resume",{hours:24});
 
     // Resposta que já estava sendo escrita quando a conversa passou não sai.
     during = async () => { during = undefined; await database.whatsappHandoff.create({ data: { phone: allowed, phoneKey: "551187654321", reason: "Humano" } }); };

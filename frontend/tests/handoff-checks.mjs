@@ -12,6 +12,14 @@ export async function runHandoffChecks({ page, database, root, pass }) {
   await page.goto("http://localhost:3100/conversas");
   await page.getByRole("heading", { name: "Nenhuma conversa esperando você" }).waitFor();
   assert.equal(await banner.count(), 0);
+  const hours = page.getByRole("spinbutton", { name: "Horas sem mensagens" });
+  assert.equal(await hours.inputValue(), "24");
+  await hours.fill("12");
+  await page.getByRole("button", { name: "Salvar prazo" }).click();
+  await page.getByText("Prazo de retomada atualizado.").waitFor();
+  await page.reload();
+  assert.equal(await hours.inputValue(), "12");
+  pass("Prazo de retomada salvo e mantido ao recarregar Conversas");
 
   await database.whatsappHandoff.createMany({ data: [
     { phone: "5511900000001", phoneKey: "551100000001", name: "Ana fictícia", reason: "Relata dor, sangramento, inchaço ou outra urgência", lastMessageAt: new Date() },

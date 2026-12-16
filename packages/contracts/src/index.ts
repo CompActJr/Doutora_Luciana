@@ -87,8 +87,8 @@ export type ContentVersionsResponse = { items: ContentVersionSummary[]; total: n
 export type OpenAiUsageResponse = { state: "unconfigured" | "available" | "unavailable"; periodStart: string | null; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; requests: number | null; checkedAt: string | null };
 export type WhatsappStatusResponse = { mode?: "off" | "test" | "all"; provider: "evolution" | null; state: "connected" | "connecting" | "disconnected" | "unavailable"; numberEnding: string | null; testMode: boolean };
 /** Conversas em que a assistente parou e espera a doutora. Sem texto das mensagens. */
-export type Handoff = { id: string; phone: string; name: string | null; reason: string; createdAt: string; lastMessageAt: string | null; alertRequestedAt: string | null; alertSentAt: string | null };
-export type HandoffsResponse = { items: Handoff[]; alertPhone: string | null };
+export type Handoff = { id: string; phone: string; name: string | null; reason: string; createdAt: string; lastMessageAt: string | null; resumeAt: string; alertRequestedAt: string | null; alertSentAt: string | null };
+export type HandoffsResponse = { items: Handoff[]; resumeHours: number; alertPhone: string | null };
 /** Resposta ao n8n: alert é o aviso para o número da doutora; handoff encerra o histórico curto. */
 export type WhatsappAlert = { id: string; number: string; text: string };
 export type WhatsappReplyResponse = { action: "ignore"; alert?: WhatsappAlert } | { action: "reply"; text: string; versionId: string | null; handoff?: true; alert?: WhatsappAlert };
