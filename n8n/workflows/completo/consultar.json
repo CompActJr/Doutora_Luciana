@@ -4,21 +4,45 @@
   "active": false,
   "nodes": [
     {
-      "id": "97244f117fca3821e71d0c12bbc654cd",
-      "name": "Contexto da mensagem",
+      "id": "37cc8f9cbd786f02f3f6183d61ba490d",
+      "name": "Comando autorizado",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
-      "typeVersion": 1.1,
+      "typeVersion": 1.2,
       "position": [
         0,
         0
       ],
       "parameters": {
-        "inputSource": "passthrough"
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "runId",
+              "type": "string"
+            },
+            {
+              "name": "commandId",
+              "type": "string"
+            },
+            {
+              "name": "operation",
+              "type": "string"
+            },
+            {
+              "name": "phase",
+              "type": "string"
+            },
+            {
+              "name": "protocolVersion",
+              "type": "number"
+            }
+          ]
+        }
       }
     },
     {
-      "id": "d59898439dd9f59da0ad5c4e547e1f86",
-      "name": "Preparar pelo painel",
+      "id": "76d911caeb6829fba593cc5e039707d0",
+      "name": "Solicitar fase ao painel",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -27,12 +51,12 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "http://backend:3001/api/v1/automation/whatsapp/tool",
+        "url": "={{ 'http://backend:3001/api/v1/automation/whatsapp/commands/' + $json.commandId + '/execute' }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ id: $json.id, decision: { action: 'list', date: $json.date || '', start: $json.start || '', eventId: $json.eventId || '', name: $json.name || '' } }) }}",
+        "jsonBody": "={{ JSON.stringify({ ...$json, operation: 'list', childId:String($execution.id) }) }}",
         "options": {
           "timeout": 180000,
           "redirect": {
@@ -42,14 +66,104 @@
           }
         }
       }
+    },
+    {
+      "id": "9c00affb7ba5c9acf7508321a2260a0f",
+      "name": "Encontrou consultas?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9c00affb",
+              "leftValue": "={{ $json.outcome === 'success' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f408727ae39c3ff71145edbb0bd52faf",
+      "name": "Retornar sucesso",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "if ($json.operation !== 'list' || ![\"success\"].includes($json.outcome)) throw Error('Resultado inválido'); return {json:$json};"
+      }
+    },
+    {
+      "id": "3aeb256d3c91f8092be3227c7f4177c1",
+      "name": "Retornar pendência",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        180
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "if ($json.operation !== 'list' || ![\"missing\",\"empty\",\"conflict\",\"stale\",\"handoff\"].includes($json.outcome)) throw Error('Resultado inválido'); return {json:$json};"
+      }
     }
   ],
   "connections": {
-    "Contexto da mensagem": {
+    "Comando autorizado": {
       "main": [
         [
           {
-            "node": "Preparar pelo painel",
+            "node": "Solicitar fase ao painel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Solicitar fase ao painel": {
+      "main": [
+        [
+          {
+            "node": "Encontrou consultas?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Encontrou consultas?": {
+      "main": [
+        [
+          {
+            "node": "Retornar sucesso",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Retornar pendência",
             "type": "main",
             "index": 0
           }
@@ -62,7 +176,9 @@
     "saveManualExecutions": false,
     "saveDataSuccessExecution": "none",
     "saveDataErrorExecution": "none",
-    "executionTimeout": 300
+    "executionTimeout": 300,
+    "callerPolicy": "workflowsFromAList",
+    "callerIds": "draCompleteMain01"
   },
   "pinData": {},
   "tags": []

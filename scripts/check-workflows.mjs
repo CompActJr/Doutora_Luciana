@@ -91,7 +91,35 @@ for(const file of await readdir(completeDirectory)){
   for(const [from,ports]of Object.entries(w.connections)){assert.ok(names.has(from));for(const groups of Object.values(ports))for(const edges of groups)for(const e of edges)assert.ok(names.has(e.node));}
 }
 assert.equal(complete.length,10);
+const inventory=JSON.parse(await readFile(new URL("manifest.json",completeDirectory),"utf8"));
+assert.equal(inventory.source.length,10);
+assert.equal(inventory.source.flatMap(s=>s.nodes).filter(n=>n.type==="toolWorkflow").length,7);
+for(const item of inventory.source)assert.ok(item.nodes.every((n,i)=>n.index===i&&n.destination&&n.status));
 const main=complete.find(w=>w.id==="draCompleteMain01");assert.equal(main.nodes.find(n=>n.type.endsWith(".webhook")).parameters.authentication,"headerAuth");
+const subcalls=main.nodes.filter(n=>n.type.endsWith(".executeWorkflow"));
+assert.equal(subcalls.length,7);
+assert.equal(new Set(subcalls.map(n=>n.parameters.workflowId.value)).size,7);
+const routes=main.connections["Escolher ferramenta"].main;
+const ops=["availability","list","book","confirm","reschedule","cancel","handoff"];
+for(const [i,op] of ops.entries()){
+ const call=subcalls.find(n=>n.name===routes[i][0].node);
+ assert.equal(call.parameters.options.waitForSubWorkflow,true);
+ assert.equal(call.parameters.mode,"each");
+ const child=complete.find(w=>w.id===call.parameters.workflowId.value);
+ assert.equal(child.settings.callerPolicy,"workflowsFromAList");
+ assert.equal(child.settings.callerIds,main.id);
+ const trigger=child.nodes.find(n=>n.type.endsWith(".executeWorkflowTrigger"));
+ assert.equal(trigger.parameters.inputSource,"workflowInputs");
+ assert.deepEqual(trigger.parameters.workflowInputs.values.map(v=>v.name),Object.keys(call.parameters.workflowInputs.value));
+ const http=child.nodes.filter(n=>n.type.endsWith(".httpRequest"));
+ assert.equal(http.length,1);
+ assert.ok(http[0].parameters.url.includes("/commands/")&&http[0].parameters.jsonBody.includes("'"+op+"'"));
+ assert.equal(main.connections[call.name].main[0][0].node,"Finalizar no painel");
+}
+assert.deepEqual(main.connections["Planejar no painel"].main[0].map(e=>e.node),["Escolher ferramenta"]);
+assert.equal(routes[7][0].node,"Finalizar no painel");
+assert.equal(routes[8][0].node,"Reservar entrega");
+assert.ok(!main.nodes.some(n=>/\/(process|tool|handoff|commands)(\/|$)/.test(n.parameters.url??"")));
 const code=main.nodes.find(n=>n.name==="Validar entrada").parameters.jsCode;
 const normalize=items=>new Function("$input",code)({all:()=>items});
 const input=(jid,fromMe=false)=>({json:{body:{event:"messages.upsert",data:{key:{id:"FICTITIOUS-ID",remoteJid:jid,fromMe},message:{conversation:"Oi"}}}}});

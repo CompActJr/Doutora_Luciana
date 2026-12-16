@@ -109,8 +109,8 @@
       }
     },
     {
-      "id": "0150a9b99f5d81d67f53c9f7d4333992",
-      "name": "Processar no painel",
+      "id": "048488cbea9a7f56883a85132133222f",
+      "name": "Planejar no painel",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -119,17 +119,23 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "http://backend:3001/api/v1/automation/whatsapp/process",
+        "url": "http://backend:3001/api/v1/automation/whatsapp/plan",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ id: $('Identificar trabalho').item.json.id }) }}",
+        "jsonBody": "={{ JSON.stringify({ id: $json.id, parentId:String($execution.id) }) }}",
         "options": {
           "timeout": 180000,
           "redirect": {
             "redirect": {
               "followRedirects": false
+            }
+          },
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1000
             }
           }
         }
@@ -147,7 +153,7 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "={{ 'http://backend:3001/api/v1/automation/whatsapp/' + 'delivery/' + $('Identificar trabalho').item.json.id + '/claim' }}",
+        "url": "={{ 'http://backend:3001/api/v1/automation/whatsapp/' + 'delivery/' + $json.runId + '/claim' }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -325,7 +331,7 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "={{ 'http://backend:3001/api/v1/automation/whatsapp/' + 'delivery/' + $('Identificar trabalho').item.json.id + '/sent' }}",
+        "url": "={{ 'http://backend:3001/api/v1/automation/whatsapp/' + 'delivery/' + $('Reservar entrega').item.json.deliveryId + '/sent' }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -358,7 +364,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ deliveryId: $('Identificar trabalho').item.json.id }) }}",
+        "jsonBody": "={{ JSON.stringify({ deliveryId: $('Reservar entrega').item.json.deliveryId }) }}",
         "options": {
           "timeout": 180000,
           "redirect": {
@@ -606,12 +612,12 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "http://backend:3001/api/v1/automation/whatsapp/process",
+        "url": "http://backend:3001/api/v1/automation/whatsapp/plan",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ id: $('Identificar trabalho').item.json.id, panelFailure: true }) }}",
+        "jsonBody": "={{ JSON.stringify({ id: $('Identificar trabalho').item.json.id, parentId:String($execution.id), panelFailure: true }) }}",
         "options": {
           "timeout": 180000,
           "redirect": {
@@ -624,6 +630,622 @@
       "retryOnFail": true,
       "maxTries": 5,
       "waitBetweenTries": 5000
+    },
+    {
+      "id": "4854819f1f558444a0fd09167e4edcc0",
+      "name": "Escolher ferramenta",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1520,
+        0
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 10,
+        "output": "={{ [\"availability\",\"list\",\"book\",\"confirm\",\"reschedule\",\"cancel\",\"handoff\",\"direct\",\"deliver\",\"ignore\"].indexOf($json.operation) }}"
+      }
+    },
+    {
+      "id": "f662198c395b47e2bbe9359c153136c6",
+      "name": "Finalizar no painel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2100,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://backend:3001/api/v1/automation/whatsapp/finalize",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ runId:$json.runId, commandId:$json.commandId, operation:$json.operation, phase:$json.phase, protocolVersion:$json.protocolVersion }) }}",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "9d836352c90515403dc1a0b0815444ba",
+      "name": "Horários livres",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1800,
+        -600
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "draToola72a00984",
+          "mode": "list"
+        },
+        "mode": "each",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "runId": "={{ $json.runId }}",
+            "commandId": "={{ $json.commandId }}",
+            "operation": "={{ $json.operation }}",
+            "phase": "={{ $json.phase }}",
+            "protocolVersion": "={{ $json.protocolVersion }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "runId",
+              "displayName": "runId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "commandId",
+              "displayName": "commandId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "phase",
+              "displayName": "phase",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "protocolVersion",
+              "displayName": "protocolVersion",
+              "type": "number",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "a4bb4c07f1303188151f4a7adefd2076",
+      "name": "Consultar consulta",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1800,
+        -400
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "draTool9384a3cd2",
+          "mode": "list"
+        },
+        "mode": "each",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "runId": "={{ $json.runId }}",
+            "commandId": "={{ $json.commandId }}",
+            "operation": "={{ $json.operation }}",
+            "phase": "={{ $json.phase }}",
+            "protocolVersion": "={{ $json.protocolVersion }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "runId",
+              "displayName": "runId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "commandId",
+              "displayName": "commandId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "phase",
+              "displayName": "phase",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "protocolVersion",
+              "displayName": "protocolVersion",
+              "type": "number",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "c2fe28f575597938b653f383d05eb218",
+      "name": "Agendar consulta",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1800,
+        -200
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "draToole99409e7f",
+          "mode": "list"
+        },
+        "mode": "each",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "runId": "={{ $json.runId }}",
+            "commandId": "={{ $json.commandId }}",
+            "operation": "={{ $json.operation }}",
+            "phase": "={{ $json.phase }}",
+            "protocolVersion": "={{ $json.protocolVersion }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "runId",
+              "displayName": "runId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "commandId",
+              "displayName": "commandId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "phase",
+              "displayName": "phase",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "protocolVersion",
+              "displayName": "protocolVersion",
+              "type": "number",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "98e138bc180fed35916a212dfea867ac",
+      "name": "Confirmar presença",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1800,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "draTool2828ec2c3",
+          "mode": "list"
+        },
+        "mode": "each",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "runId": "={{ $json.runId }}",
+            "commandId": "={{ $json.commandId }}",
+            "operation": "={{ $json.operation }}",
+            "phase": "={{ $json.phase }}",
+            "protocolVersion": "={{ $json.protocolVersion }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "runId",
+              "displayName": "runId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "commandId",
+              "displayName": "commandId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "phase",
+              "displayName": "phase",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "protocolVersion",
+              "displayName": "protocolVersion",
+              "type": "number",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "cbce297b762ecc6f2435cdbf8d9391f0",
+      "name": "Remarcar consulta",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1800,
+        200
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "draTool5d81c196f",
+          "mode": "list"
+        },
+        "mode": "each",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "runId": "={{ $json.runId }}",
+            "commandId": "={{ $json.commandId }}",
+            "operation": "={{ $json.operation }}",
+            "phase": "={{ $json.phase }}",
+            "protocolVersion": "={{ $json.protocolVersion }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "runId",
+              "displayName": "runId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "commandId",
+              "displayName": "commandId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "phase",
+              "displayName": "phase",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "protocolVersion",
+              "displayName": "protocolVersion",
+              "type": "number",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "4888451ce8a79bd0348f415ce5d289da",
+      "name": "Cancelar consulta",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1800,
+        400
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "draTool3f1b1d597",
+          "mode": "list"
+        },
+        "mode": "each",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "runId": "={{ $json.runId }}",
+            "commandId": "={{ $json.commandId }}",
+            "operation": "={{ $json.operation }}",
+            "phase": "={{ $json.phase }}",
+            "protocolVersion": "={{ $json.protocolVersion }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "runId",
+              "displayName": "runId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "commandId",
+              "displayName": "commandId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "phase",
+              "displayName": "phase",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "protocolVersion",
+              "displayName": "protocolVersion",
+              "type": "number",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "27b3e41cafa6b303a338eaa05a4a4c43",
+      "name": "Encaminhar dúvida",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1800,
+        600
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "draToolHandoff01",
+          "mode": "list"
+        },
+        "mode": "each",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "runId": "={{ $json.runId }}",
+            "commandId": "={{ $json.commandId }}",
+            "operation": "={{ $json.operation }}",
+            "phase": "={{ $json.phase }}",
+            "protocolVersion": "={{ $json.protocolVersion }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "runId",
+              "displayName": "runId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "commandId",
+              "displayName": "commandId",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "phase",
+              "displayName": "phase",
+              "type": "string",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "protocolVersion",
+              "displayName": "protocolVersion",
+              "type": "number",
+              "required": true,
+              "display": true,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
     }
   ],
   "connections": {
@@ -689,11 +1311,11 @@
         ]
       ]
     },
-    "Processar no painel": {
+    "Planejar no painel": {
       "main": [
         [
           {
-            "node": "Reservar entrega",
+            "node": "Escolher ferramenta",
             "type": "main",
             "index": 0
           }
@@ -834,7 +1456,7 @@
       "main": [
         [
           {
-            "node": "Processar no painel",
+            "node": "Planejar no painel",
             "type": "main",
             "index": 0
           }
@@ -889,7 +1511,162 @@
       "main": [
         [
           {
+            "node": "Escolher ferramenta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escolher ferramenta": {
+      "main": [
+        [
+          {
+            "node": "Horários livres",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Consultar consulta",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Agendar consulta",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Confirmar presença",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Remarcar consulta",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cancelar consulta",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Encaminhar dúvida",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finalizar no painel",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
             "node": "Reservar entrega",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Horários livres": {
+      "main": [
+        [
+          {
+            "node": "Finalizar no painel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar consulta": {
+      "main": [
+        [
+          {
+            "node": "Finalizar no painel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agendar consulta": {
+      "main": [
+        [
+          {
+            "node": "Finalizar no painel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirmar presença": {
+      "main": [
+        [
+          {
+            "node": "Finalizar no painel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remarcar consulta": {
+      "main": [
+        [
+          {
+            "node": "Finalizar no painel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancelar consulta": {
+      "main": [
+        [
+          {
+            "node": "Finalizar no painel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Encaminhar dúvida": {
+      "main": [
+        [
+          {
+            "node": "Finalizar no painel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finalizar no painel": {
+      "main": [
+        [
+          {
+            "node": "Escolher ferramenta",
             "type": "main",
             "index": 0
           }

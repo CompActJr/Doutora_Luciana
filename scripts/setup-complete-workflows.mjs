@@ -16,6 +16,7 @@ const activate=process.argv.includes("--activate-test");
 assert.ok(!(production&&activate),"Ativação de teste incompatível com produção.");
 const dir=new URL("../n8n/workflows/completo/",import.meta.url);
 const workflows=readdirSync(dir).filter(f=>f.endsWith(".json")&&f!=="manifest.json").map(f=>JSON.parse(readFileSync(new URL(f,dir),"utf8")));
+workflows.sort((a,b)=>Number(a.id==="draCompleteMain01")-Number(b.id==="draCompleteMain01"));
 assert.equal(workflows.length,10);assert.ok(workflows.every(w=>!w.active));
 const token=config.N8N_SERVICE_TOKEN,apiKey=config.EVOLUTION_API_KEY,webhookId=config.EVOLUTION_WEBHOOK_ID;
 assert.ok(/^[A-Za-z0-9_-]{32,256}$/.test(token??"")&&apiKey&&webhookId,"Revise as credenciais de automação.");
@@ -33,6 +34,8 @@ if(production){
  for(const w of workflows){
    w.name=w.name.replace("[PAINEL TESTE] ","");
    w.id=w.id.replace(/^dra/,"prod");
+   if(w.settings.callerIds)w.settings.callerIds=w.settings.callerIds.replace(/^dra/,"prod");
+   for(const n of w.nodes)if(n.type.endsWith(".executeWorkflow"))n.parameters.workflowId.value=n.parameters.workflowId.value.replace(/^dra/,"prod");
    if(w.settings.errorWorkflow)w.settings.errorWorkflow=w.settings.errorWorkflow.replace(/^dra/,"prod");
    for(const n of w.nodes)if(n.parameters.url)n.parameters.url=n.parameters.url.replace("/sendText/dra-teste","/sendText/"+instance);
  }
@@ -44,13 +47,18 @@ for(const w of workflows)for(const n of w.nodes){
 if(production){
  assert.ok(!/dra-teste|\[LOCAL\]|\[PAINEL TESTE\]/.test(JSON.stringify(workflows)));
  assert.ok(workflows.every(w=>!w.settings.errorWorkflow||workflows.some(x=>x.id===w.settings.errorWorkflow)));
- if(check){console.log("10 fluxos de produção conferidos em memória, sem ativação.");process.exit(0);}
+
 }
+const main=workflows.at(-1);
+const links=main.nodes.filter(n=>n.type.endsWith(".executeWorkflow"));
+assert.equal(new Set(links.map(n=>n.parameters.workflowId.value)).size,7);
+for(const n of links)assert.ok(workflows.some(w=>w.id===n.parameters.workflowId.value&&w.settings.callerIds===main.id));
 const bridge=String.raw`
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
 const p=JSON.parse(fs.readFileSync(0,'utf8')),d=fs.mkdtempSync(path.join(os.tmpdir(),'dra-complete-'));let phase='credentials';
-const run=args=>{const r=spawnSync('n8n',args,{encoding:'utf8',timeout:120000,env:{...process.env,N8N_LOG_LEVEL:'error',N8N_RUNNERS_BROKER_PORT:String(require('node:crypto').randomInt(20000,30000))}});if(r.error||r.status!==0)throw Error(phase);};
+const run=args=>{const r=spawnSync('n8n',args,{encoding:'utf8',timeout:120000,env:{...process.env,N8N_LOG_LEVEL:'error',N8N_RUNNERS_BROKER_PORT:String(require('node:crypto').randomInt(20000,30000))}});if(r.error||r.status!==0||/Error updating database|not found for workflow/i.test(r.stdout+r.stderr))throw Error(phase);};
 (async()=>{try{
+if(process.env.N8N_USE_WORKFLOW_PUBLICATION_SERVICE!=="false")throw Error("Recrie o n8n com a configuração de publicação do Compose.");
 if(p.production){
  phase='prepare instance';
  const call=async(path,body)=>{
@@ -69,10 +77,11 @@ const c=path.join(d,'c.json'),w=path.join(d,'w.json');fs.writeFileSync(c,JSON.st
 {...p.evo,type:'httpHeaderAuth',data:{name:'apikey',value:p.apiKey}},
 {...p.incoming,type:'httpHeaderAuth',data:{name:'x-dra-webhook-key',value:p.webhookKey}}]),{mode:0o600});
 fs.writeFileSync(w,JSON.stringify(p.workflows),{mode:0o600});run(['import:credentials','--input='+c]);phase='import';run(['import:workflow','--input='+w,'--activeState=false']);
-if(p.activate){phase='publish error';run(['publish:workflow','--id=draCompleteError1']);phase='publish main';run(['publish:workflow','--id=draCompleteMain01']);phase='publish cleanup';run(['publish:workflow','--id=draCompleteClean1']);}
+if(p.activate){phase='publish children';for(const w of p.workflows.filter(w=>w.settings.callerIds))run(['publish:workflow','--id='+w.id]);phase='publish error';run(['publish:workflow','--id=draCompleteError1']);phase='publish main';run(['publish:workflow','--id=draCompleteMain01']);phase='publish cleanup';run(['publish:workflow','--id=draCompleteClean1']);}
 console.log(JSON.stringify({ok:true,imported:p.workflows.length,activeTest:p.activate}));
 }catch{console.log(JSON.stringify({ok:false,phase}));}finally{fs.rmSync(d,{recursive:true,force:true});}})();
 `;
+if(check){console.log("10 fluxos e sete vínculos de produção conferidos em memória, sem ativação.");process.exit(0);}
 const output=execFileSync("docker",[...compose,"exec","-T","n8n","node","-e",bridge],{cwd,input:JSON.stringify({workflows,token,apiKey,webhookKey,panel,evo,incoming,activate,production,instance,webhookId}),encoding:"utf8",timeout:600000,windowsHide:true});
 const r=JSON.parse(output.trim().split("\n").at(-1));assert.ok(r.ok,`Falha ao instalar workflows (${r.phase}). Detalhes privados omitidos.`);
 if(activate){

@@ -31,6 +31,7 @@ test("produção publica somente Caddy e mantém credenciais e banco separados",
   assert.equal(config.services.frontend.environment.N8N_SERVICE_TOKEN, undefined);
   assert.ok(Object.hasOwn(config.services.backend.environment, "N8N_SERVICE_TOKEN"));
   assert.equal(config.services.n8n.environment.N8N_PUBLIC_API_DISABLED, "true");
+  assert.equal(config.services.n8n.environment.N8N_USE_WORKFLOW_PUBLICATION_SERVICE, "false");
   assert.equal(config.services.n8n.environment.EXECUTIONS_DATA_SAVE_ON_SUCCESS, "none");
   for (const service of Object.values(config.services)) assert.ok(!service.image.endsWith(":latest"));
 });
