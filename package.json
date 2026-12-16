@@ -17,6 +17,8 @@
     "n8n:prepare:complete": "node scripts/prepare-complete-workflows.mjs",
     "test:n8n:local": "node scripts/test-auth-integration.mjs --n8n",
     "test:integration": "node scripts/test-auth-integration.mjs",
+    "check:entrega": "node scripts/check-entrega.mjs",
+    "test:automation:e2e": "node scripts/test-auth-integration.mjs --automation --workflow-e2e",
     "test:automation": "node scripts/test-auth-integration.mjs --automation",
     "test:n8n:complete": "node scripts/test-complete-workflows.mjs",
     "test:browser": "pnpm --filter @dra/backend exec node --import tsx ../scripts/test-stage2-browser.mjs",

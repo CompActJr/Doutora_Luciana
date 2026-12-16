@@ -191,6 +191,43 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
       assert.ok(!JSON.stringify(session.history).includes("paciente-"+(1-i)));
     }
   });
+  await t.test("retoma fila após interrupção longa e nunca repete envio incerto",async()=>{
+    const from="5511987654477";
+    const post=async(path:string,payload:object={})=>{
+      const res=await app.inject({method:"POST",url:"/api/v1/automation/whatsapp/"+path,headers:{authorization:"Bearer "+token},payload});
+      assert.equal(res.statusCode,200);
+      return res.json();
+    };
+    const job=await queue("Mensagem pendente","delayed",from);
+    const past=new Date(Date.now()-6*3600000);
+    await database.automationMessage.update({where:{id:job.id},data:{createdAt:past,availableAt:past}});
+    assert.ok((await post("recover")).ids.includes(job.id));
+    const restarted=createAutomationRuntime(services);
+    assert.equal((await restarted.process(job.id!)).action,"reply");
+    assert.ok((await post("recover")).ids.includes(job.id));
+    const path="delivery/"+job.id+"/claim";
+    assert.equal((await post(path)).action,"reply");
+    assert.ok(!(await post("recover")).ids.includes(job.id));
+    await post("error",{deliveryId:job.id});
+    assert.deepEqual(await post(path),{action:"ignore"});
+    assert.ok(!(await post("recover")).ids.includes(job.id));
+    assert.ok(await database.whatsappHandoff.findFirst({where:{phone:from}}));
+  });
+  if(process.env.TEST_WORKFLOW_E2E==="true")await t.test("n8n descartável e API real recuperam falha sem duplicar aviso ou resposta",async()=>{
+    const script=new URL("../../../scripts/test-complete-workflows.mjs",import.meta.url);
+    const {runWorkflow}=await import(script.href);
+    const before=calls;
+    const sent=await runWorkflow({alert:true,outage:true,panel:(url:string,payload:object)=>app.inject({
+      method:"POST",url,headers:{authorization:"Bearer "+token},payload,
+    })});
+    assert.equal(calls,before);
+    const outbound=sent.filter((c:{path:string})=>c.path.includes("/message/sendText/")).map((c:{body:{number:string}})=>c.body.number);
+    assert.deepEqual(outbound.sort(),["5511900000000","5521912345678"]);
+    const pause=await database.whatsappHandoff.findFirstOrThrow({where:{phone:"5511900000000"}});
+    assert.ok(pause.alertSentAt);
+    assert.equal(pause.reason,"Falha no atendimento automático");
+    assert.equal((await runtime.enqueue({from:pause.phone,messageId:"FICTITIOUS-IN",text:"Oi"})).accepted,false);
+  });
   await t.test("limites por minuto e 24h com entradas simultâneas e ecos",async()=>{
     for(const [from,total] of [["5511987654455",12],["5511987654466",150]] as const){
       const key=patientKey(settings.identitySecret,from.slice(0,4)+from.slice(5));

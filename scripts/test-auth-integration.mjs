@@ -45,6 +45,7 @@ try {
   connection.pathname = `/${database}`;
   const env = { ...process.env, DATABASE_URL: connection.toString(), TEST_DATABASE_URL: connection.toString() };
   if (process.argv.includes("--n8n")) env.TEST_N8N_LOCAL = "true";
+  if(process.argv.includes("--workflow-e2e"))env.TEST_WORKFLOW_E2E="true";
   if (smtp) {
     env.TEST_SMTP_API = "http://127.0.0.1:18025";
     env.NODE_EXTRA_CA_CERTS = path.join(certDirectory, "cert.pem");
