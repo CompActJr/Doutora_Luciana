@@ -374,4 +374,7 @@ Conferir no contrato o prazo final: são até 2 meses contados do recebimento de
 
 | Data | Teste ou tarefa | Ambiente | Resultado | Observação |
 |---|---|---|---|---|
-| | | | | |
+| 15/12/2026 | F03–F08 | API, PostgreSQL e provedores fictícios | 29 testes dirigidos aprovados | W09 com decisão simulada em três repetições. Validar com IA e telefone de teste. Configurar gasto na conta OpenAI. |
+| 15/12/2026 | F04 | n8n descartável com API e Evolution fictícias | Uma resposta e um aviso após falhas de entrada e processamento | Recuperação depende do retorno da API durante as tentativas de entrada. Nenhum envio real. |
+| 15/12/2026 | Verificação final | Local, sem build | 27 unitários e ambiente, 3 de infraestrutura, 121 integrações e 63 verificações de navegador aprovadas. Lint e workflows aprovados. | SMTP e n8n legado pulados. Tipagem do backend corrigida e revalidada separadamente. |
+| 15/12/2026 | P01–P03 | Somente arquivos | Compose com compose.evolution.prod.yaml validado, dez fluxos conferidos em memória com --check-production e sintaxe do backup validada | Sem implantação, importação de produção, backup real ou ativação. |
