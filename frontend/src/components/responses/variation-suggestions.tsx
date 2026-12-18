@@ -1,4 +1,6 @@
 "use client";
+
+import { useFeedback } from "@/components/ui/feedback";
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import type { AiStatusResponse, VariationsResponse } from "@dra/contracts";
@@ -9,7 +11,7 @@ export function VariationSuggestions({ id, revision, disabled, onBusy, onAdd }: 
   const [available, setAvailable] = useState(false);
   const [loading, setLoading] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [error, setError] = useState("");
+  const [error, setError] = useFeedback("error");
   useEffect(() => { const controller = new AbortController(); apiRequest<AiStatusResponse>("/ai/status", { signal: controller.signal }).then((status) => setAvailable(status.available)).catch(() => {}); return () => controller.abort(); }, []);
   async function generate() {
     setLoading(true); onBusy(true); setError("");

@@ -27,7 +27,8 @@ test("salvar publica: automação lê o item salvo, falhas não publicam", async
   });
   const password = randomBytes(24).toString("hex");
   const owner = await createTestOwner(database, { name: "Doutora fictícia publicação", email: "publish-owner@example.invalid", password });
-  const login = await app.inject({ method: "POST", url: "/api/v1/auth/sign-in/email", payload: { email: owner.email, password }, headers: { origin: env.APP_ORIGIN } });
+  // Origem fictícia por suíte para não acumular logins de outras suítes no mesmo IP.
+  const login = await app.inject({ remoteAddress: "192.0.2.71", method: "POST", url: "/api/v1/auth/sign-in/email", payload: { email: owner.email, password }, headers: { origin: env.APP_ORIGIN } });
   assert.equal(login.statusCode, 200);
   const raw = login.headers["set-cookie"];
   const cookie = (Array.isArray(raw) ? raw : [raw!]).map((value) => value.split(";")[0]).join("; ");

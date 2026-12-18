@@ -5,7 +5,7 @@ import path from "node:path";
 export async function navigatePanel(page, pathname) {
   const mobile = page.viewportSize().width < 768;
   const nav = page.getByRole("navigation", { name: mobile ? "Navegação do celular" : "Navegação principal", exact: true });
-  if (["/respostas", "/assistente", "/conversas"].includes(pathname)) {
+  if (["/respostas", "/assistente"].includes(pathname)) {
     const attendance = page.locator('nav[aria-label="Áreas de atendimento"]');
     if (await attendance.count() && !await attendance.isVisible()) await page.getByRole("button", { name: "Voltar aos assuntos" }).click();
     if (!await page.getByRole("navigation", { name: "Áreas de atendimento" }).count()) {
@@ -96,7 +96,7 @@ export async function runShellChecks({ page, database, root, login, pass }) {
   await title.fill("Outra edição fictícia não salva");
   // Sair confirmando o descarte abandona a edição; o modelo salvo continua igual.
   page.once("dialog", d => d.accept());
-  for (const route of ["/assistente", "/conversas", "/respostas"]) {
+  for (const route of ["/assistente", "/respostas"]) {
     await navigatePanel(page, route);
     assert.equal(await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Atendimento", exact: true }).getAttribute("aria-current"), "page");
     assert.equal(await page.getByRole("navigation", { name: "Áreas de atendimento" }).locator(`a[href="${route}"]`).getAttribute("aria-current"), "page");

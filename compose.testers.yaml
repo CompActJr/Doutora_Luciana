@@ -1,0 +1,90 @@
+# Complemento exclusivo da homologação. Usar com compose.hml.yaml.
+services:
+  login-hml:
+    image: dra-backend:${APP_VERSION:-local}
+    command: ["node", "/app/login-hml.mjs"]
+    environment:
+      APP_ORIGIN: https://${PANEL_DOMAIN:?}
+    volumes:
+      - ./infra/caddy/login-hml.mjs:/app/login-hml.mjs:ro
+    networks: [application]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  caddy:
+    volumes:
+      - ./infra/caddy/Caddyfile.testers:/etc/caddy/Caddyfile:ro
+  api-gustavo:
+    extends: { file: compose.yaml, service: backend }
+    cap_drop: [ALL]
+    environment:
+      APP_ORIGIN: https://${PANEL_DOMAIN:?}
+      DATABASE_URL: postgresql://hml_gustavo:${GUSTAVO_DB:?}@postgres:5432/hml_gustavo
+      BETTER_AUTH_SECRET: ${GUSTAVO_AUTH:?}
+      GOOGLE_CALENDAR_TOKEN_KEY: ${GUSTAVO_TOKEN:?}
+      N8N_SERVICE_TOKEN: ""
+      WHATSAPP_TEST_ALLOWED_NUMBERS: ""
+      OPENAI_ADMIN_KEY: ""
+  web-gustavo:
+    extends: { file: compose.yaml, service: frontend }
+    cap_drop: [ALL]
+    environment:
+      API_INTERNAL_URL: http://api-gustavo:3001
+    volumes:
+      - cache_gustavo:/app/frontend/.next/cache
+  migrate-gustavo:
+    extends: { file: compose.yaml, service: migrate }
+    profiles: [setup]
+    environment:
+      DATABASE_URL: postgresql://hml_gustavo:${GUSTAVO_DB:?}@postgres:5432/hml_gustavo
+  api-leticia:
+    extends: { file: compose.yaml, service: backend }
+    cap_drop: [ALL]
+    environment:
+      APP_ORIGIN: https://${PANEL_DOMAIN:?}
+      DATABASE_URL: postgresql://hml_leticia:${LETICIA_DB:?}@postgres:5432/hml_leticia
+      BETTER_AUTH_SECRET: ${LETICIA_AUTH:?}
+      GOOGLE_CALENDAR_TOKEN_KEY: ${LETICIA_TOKEN:?}
+      N8N_SERVICE_TOKEN: ""
+      WHATSAPP_TEST_ALLOWED_NUMBERS: ""
+      OPENAI_ADMIN_KEY: ""
+  web-leticia:
+    extends: { file: compose.yaml, service: frontend }
+    cap_drop: [ALL]
+    environment:
+      API_INTERNAL_URL: http://api-leticia:3001
+    volumes:
+      - cache_leticia:/app/frontend/.next/cache
+  migrate-leticia:
+    extends: { file: compose.yaml, service: migrate }
+    profiles: [setup]
+    environment:
+      DATABASE_URL: postgresql://hml_leticia:${LETICIA_DB:?}@postgres:5432/hml_leticia
+  api-jonas:
+    extends: { file: compose.yaml, service: backend }
+    cap_drop: [ALL]
+    environment:
+      APP_ORIGIN: https://${PANEL_DOMAIN:?}
+      DATABASE_URL: postgresql://hml_jonas:${JONAS_DB:?}@postgres:5432/hml_jonas
+      BETTER_AUTH_SECRET: ${JONAS_AUTH:?}
+      GOOGLE_CALENDAR_TOKEN_KEY: ${JONAS_TOKEN:?}
+      N8N_SERVICE_TOKEN: ""
+      WHATSAPP_TEST_ALLOWED_NUMBERS: ""
+      OPENAI_ADMIN_KEY: ""
+  web-jonas:
+    extends: { file: compose.yaml, service: frontend }
+    cap_drop: [ALL]
+    environment:
+      API_INTERNAL_URL: http://api-jonas:3001
+    volumes:
+      - cache_jonas:/app/frontend/.next/cache
+  migrate-jonas:
+    extends: { file: compose.yaml, service: migrate }
+    profiles: [setup]
+    environment:
+      DATABASE_URL: postgresql://hml_jonas:${JONAS_DB:?}@postgres:5432/hml_jonas
+volumes:
+  cache_gustavo:
+  cache_leticia:
+  cache_jonas:

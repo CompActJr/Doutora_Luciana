@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
 // Cache em memória dos estados de conexão (WhatsApp, Google Agenda, OpenAI).
 // - Primeira consulta ao entrar no painel; navegar entre páginas reaproveita o valor.
-// - Depois, no máximo a cada 5 minutos (1 minuto nas conversas esperando a doutora), e só com a aba visível e a doutora usando
+// - Depois, no máximo a cada 5 minutos, e só com a aba visível e a doutora usando
 //   o painel (interação nos últimos 5 minutos). Parado, nada é consultado em
 //   segundo plano: o valor vencido é atualizado na próxima interação.
 // - Recarregar a página ou entrar de novo começa do zero (nada fica no navegador).

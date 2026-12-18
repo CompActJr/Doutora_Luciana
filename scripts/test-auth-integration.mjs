@@ -51,7 +51,11 @@ try {
     env.NODE_EXTRA_CA_CERTS = path.join(certDirectory, "cert.pem");
   }
   run(pnpm[0], [...pnpm[1], "run", "db:migrate"], env);
-  if (process.argv.includes("--n8n")) {
+  if (process.argv.includes("--adversarial-live")) {
+    run(pnpm[0],[...pnpm[1],"--filter","@dra/backend","exec","node","--import","tsx","tests/adversarial-live.mjs","--executar"],env);
+  } else if (process.argv.includes("--transfer")) {
+    run(pnpm[0], [...pnpm[1], "--filter", "@dra/backend", "exec", "node", "--import", "tsx", "--test", "tests/transfer/transfer.test.ts"], env);
+  } else if (process.argv.includes("--n8n")) {
     run(pnpm[0], [...pnpm[1], "--filter", "@dra/backend", "exec", "node", "--import", "tsx", "--test", "tests/integration/n8n-automation.test.ts"], env);
   } else if(process.argv.includes("--automation")) {
     run(pnpm[0],[...pnpm[1],"--filter","@dra/backend","exec","node","--import","tsx","--test","--test-concurrency=1","tests/integration/automation-runtime.test.ts","tests/integration/whatsapp-reply.test.ts"],env);

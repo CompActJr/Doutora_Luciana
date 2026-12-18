@@ -1,24 +1,20 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { createDatabase } from "../../plugins/database.js";
-import { contentId, parseContent } from "../content/validation.js";
+import { parseContent } from "../content/validation.js";
 import { AccessError } from "../users/service.js";
-import { normalizePhone } from "./service.js";
-import { createHmac } from "node:crypto";
-import { phoneKey } from "./service.js";
+import { manual, normalizePhone } from "./service.js";
 
 type Services = { database: ReturnType<typeof createDatabase>; currentUser: (request: FastifyRequest) => Promise<{ id: string }> };
 
-// Aba "Conversas": pacientes que esperam a doutora e o número dela para avisos.
 export async function registerHandoffRoutes(app: FastifyInstance, { database, currentUser }: Services) {
   app.get("/api/v1/handoffs", async (request) => {
     await currentUser(request);
-    const [items, settings, alert] = await Promise.all([
-      database.whatsappHandoff.findMany({ where: { resumeAt: { gt: new Date() } }, orderBy: { createdAt: "asc" }, omit: { phoneKey: true } }),
+    const [settings, alert] = await Promise.all([
       database.handoffSettings.findUnique({ where: { id: "clinic" } }),
       database.handoffAlert.findUnique({ where: { id: "clinic" } }),
     ]);
-    return { items, alertPhone: alert?.phone ?? null, resumeHours: settings?.hours ?? 24 };
+    return { alertPhone: alert?.phone ?? null, resumeHours: settings?.hours ?? 24, pauseEnabled: settings?.pauseEnabled ?? true };
   });
   app.put("/api/v1/handoffs/resume", async (request) => {
     await currentUser(request);
@@ -28,23 +24,20 @@ export async function registerHandoffRoutes(app: FastifyInstance, { database, cu
       // Recalcular a partir da última interação sem reabrir pausas já encerradas.
       await tx.$executeRaw`UPDATE "whatsapp_handoff"
         SET "resumeAt" = COALESCE("lastMessageAt", "createdAt") + ${hours} * INTERVAL '1 hour'
-        WHERE "resumeAt" > CURRENT_TIMESTAMP`;
+        WHERE "reason" <> ${manual} AND "resumeAt" > CURRENT_TIMESTAMP`;
     });
     return { resumeHours: hours };
   });
-  // Devolver apaga o registro: nada do paciente continua guardado aqui.
-  app.post("/api/v1/handoffs/:id/release", async (request) => {
+  app.put("/api/v1/handoffs/pause", async (request) => {
     await currentUser(request);
-    const { id } = parseContent(contentId, request.params);
-    parseContent(z.strictObject({}), request.body);
-    await database.$transaction(async tx=>{
-      const handoff=await tx.whatsappHandoff.findUnique({where:{id,resumeAt:{gt:new Date()}}});
-      if (!handoff) return;
-      const settings=await tx.automationSettings.findUnique({where:{id:"clinic"}});
-      if(settings){const key=createHmac("sha256",settings.identitySecret).update(phoneKey(handoff.phone)).digest("hex");await tx.automationSession.deleteMany({where:{key}});}
-      await tx.whatsappHandoff.deleteMany({where:{id}});
+    const { enabled } = parseContent(z.strictObject({ enabled: z.boolean() }), request.body);
+    await database.$transaction(async tx => {
+      await tx.handoffSettings.upsert({ where: { id: "clinic" }, create: { pauseEnabled: enabled }, update: { pauseEnabled: enabled } });
+      // Ao trocar, encerra as pausas em curso: desligar libera agora; religar não silencia
+      // conversas encaminhadas enquanto a pausa estava desligada.
+      await tx.$executeRaw`UPDATE "whatsapp_handoff" SET "resumeAt" = CURRENT_TIMESTAMP WHERE "reason" <> ${manual} AND "resumeAt" > CURRENT_TIMESTAMP`;
     });
-    return { success: true };
+    return { pauseEnabled: enabled };
   });
   app.put("/api/v1/handoffs/alert", async (request) => {
     await currentUser(request);

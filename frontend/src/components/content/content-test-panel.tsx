@@ -1,12 +1,15 @@
 "use client";
 
+import { useFeedback } from "@/components/ui/feedback";
+
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { RotateCw, X } from "lucide-react";
-import type { AiStatusResponse, Simulation, SimulationResponse } from "@dra/contracts";
-import { HandoffNote } from "@/components/simulator/handoff-note";
+import type { AiStatusResponse, SimulationResponse } from "@dra/contracts";
+import { SimulationNotice } from "@/components/simulator/simulation-notice";
 import { Button } from "@/components/ui/button";
-import { apiRequest, ApiError } from "@/lib/api";
+import { useSimulationChat } from "@/components/simulator/use-simulation-chat";
+import { apiRequest } from "@/lib/api";
 import { displayTitle } from "./attendance-parts";
 
 function formatShortTime(iso?: string) {
@@ -16,19 +19,18 @@ function formatShortTime(iso?: string) {
 }
 
 export function ContentTestPanel({ title, question, answer, dirty, inUse, onClose }: { title: string; question?: string; answer: string; dirty: boolean; inUse: boolean; onClose: () => void }) {
+  const [simulationCalendar, setSimulationCalendar] = useState(false);
   const [available, setAvailable] = useState(false);
-  const [conversation, setConversation] = useState<Simulation | null>(null);
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [conflict, setConflict] = useState(false);
-  const pending = useRef<{ text: string; id: string } | null>(null);
+  const [starting, setBusy] = useState(false);
+  const [error, setError] = useFeedback("error");
+  const { conversation, setConversation, text, setText, sending, conflict, send } = useSimulationChat(setError);
+  const busy = starting || sending;
   const scrollRef = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
-    apiRequest<AiStatusResponse>("/ai/status", { signal: controller.signal }).then(result => { if (!controller.signal.aborted) setAvailable(result.available); }).catch(() => {});
+    apiRequest<AiStatusResponse>("/ai/status", { signal: controller.signal }).then(result => { if (!controller.signal.aborted) { setAvailable(result.available); setSimulationCalendar(Boolean(result.simulationCalendar)); } }).catch(() => {});
     return () => controller.abort();
   }, []);
 
@@ -43,33 +45,22 @@ export function ContentTestPanel({ title, question, answer, dirty, inUse, onClos
     setBusy(true); setError("");
     try {
       const { simulation } = await apiRequest<SimulationResponse>("/simulations", { method: "POST", body: JSON.stringify({ mode: "openai", versionId: null }) });
-      setConversation(simulation); setConflict(false); setText(""); pending.current = null;
+      setConversation(simulation);
     } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível iniciar o teste."); }
     finally { setBusy(false); }
   }
 
-  async function send() {
-    if (!conversation || busy || conflict || !text.trim()) return;
-    setBusy(true); setError("");
-    if (!pending.current || pending.current.text !== text) pending.current = { text, id: crypto.randomUUID() };
-    try {
-      const { simulation } = await apiRequest<SimulationResponse>(`/simulations/${conversation.id}/messages`, { method: "POST", body: JSON.stringify({ content: text, revision: conversation.revision, requestId: pending.current.id }) });
-      setConversation(simulation); setText(""); pending.current = null;
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) setConflict(true);
-      setError(e instanceof Error ? e.message : "Não foi possível testar a resposta.");
-    } finally { setBusy(false); }
-  }
 
   const hasText = text.trim().length > 0;
-  const inputDisabled = !conversation || conflict || busy || messageCount >= 40;
+  const inputDisabled = !conversation || conflict || starting;
   const clockLabel = formatShortTime(conversation?.updatedAt);
-  const subtitle = busy && conversation ? "digitando..." : conversation ? "online · cópia do conteúdo salvo" : `prévia: ${displayTitle(title) || "novo conteúdo"}`;
+  const subtitle = busy && conversation ? "digitando..." : conversation ? "online" : `prévia: ${displayTitle(title) || "novo conteúdo"}`;
 
   return <aside aria-label="Teste rápido" className="min-w-0 max-md:fixed max-md:inset-0 max-md:z-40 max-md:overflow-y-auto max-md:bg-ivory max-md:p-4">
     <header className="mb-3 flex items-center justify-between gap-2">
       <div>
         <h2 className="text-sm font-extrabold">Teste rápido</h2>
+        {simulationCalendar && <p className="text-xs text-gold-700">Confirmar altera o Google Agenda selecionado.</p>}
         <p className="text-xs text-ink-soft">{conversation ? "IA real · usa créditos · nada é enviado" : "Prévia dos textos do formulário"}</p>
       </div>
       <Button size="icon" variant="secondary" aria-label="Fechar teste" disabled={busy} onClick={onClose}><X /></Button>
@@ -135,7 +126,7 @@ export function ContentTestPanel({ title, question, answer, dirty, inUse, onClos
                 aria-label="Recomeçar teste"
                 className="shrink-0 text-[#005bb5] hover:bg-black/5 hover:text-[#005bb5]"
                 disabled={busy}
-                onClick={() => { setConversation(null); setError(""); setText(""); setConflict(false); pending.current = null; }}
+                onClick={() => { setConversation(null); setError(""); }}
               >
                 <RotateCw className="size-4" />
               </Button>
@@ -144,7 +135,7 @@ export function ContentTestPanel({ title, question, answer, dirty, inUse, onClos
 
           <div ref={scrollRef} role="log" aria-label="Mensagens do teste rápido" aria-live="polite" className="wa-chat-body">
             <div className="wa-center-pill">
-              <span className="wa-date-pill">{conversation ? "Hoje · Somente teste" : "Prévia"}</span>
+              <span className="wa-date-pill">{conversation ? "Hoje" : "Prévia"}</span>
             </div>
 
             {conversation ? (
@@ -179,14 +170,14 @@ export function ContentTestPanel({ title, question, answer, dirty, inUse, onClos
                             )}
                           </span>
                         </div>
-                      </div><HandoffNote message={item} /></div>
+                      </div><SimulationNotice message={item} /></div>
                     );
                   })}
                 </div>
               ) : (
                 <div className="wa-center-pill">
                   <p className="wa-notice-pill">
-                    Escreva uma pergunta fictícia abaixo para começar. Este teste usa uma cópia de todo o conteúdo salvo no momento em que foi iniciado.
+                    Escreva uma mensagem para começar.
                   </p>
                 </div>
               )
@@ -262,7 +253,7 @@ export function ContentTestPanel({ title, question, answer, dirty, inUse, onClos
                     aria-label="Mensagem de teste"
                     className="wa-input"
                     value={text}
-                    maxLength={2000}
+                    maxLength={4000}
                     disabled={inputDisabled}
                     onChange={(event) => setText(event.target.value)}
                     onCompositionStart={() => { composing.current = true; }}
@@ -286,7 +277,7 @@ export function ContentTestPanel({ title, question, answer, dirty, inUse, onClos
 
                 <button
                   type="submit"
-                  aria-label={busy ? "Enviando mensagem" : "Enviar mensagem"}
+                  aria-label="Enviar mensagem"
                   disabled={inputDisabled || !hasText}
                   className={hasText ? "wa-send-btn is-visible" : "wa-send-btn"}
                 >
@@ -316,10 +307,10 @@ export function ContentTestPanel({ title, question, answer, dirty, inUse, onClos
 
     {error && <p role="alert" className="mt-3 text-sm text-danger-700">{error}{conflict && " Recomece o teste para atualizar a conversa."}</p>}
     {!dirty && !inUse && <p className="mt-3 text-xs text-gold-700">Este assunto está fora do atendimento, então o teste não vai usá-lo. Ligue “Usar no atendimento” e salve.</p>}
-    {dirty && <p className="mt-3 text-xs text-gold-700">Salve o conteúdo antes de iniciar outro teste. A conversa aberta preserva a cópia anterior.</p>}
+    {dirty && <p className="mt-3 text-xs text-gold-700">Salve para testar o ajuste na próxima mensagem.</p>}
     {!conversation && <div className="mt-3 grid gap-2">
       <Button disabled={busy || dirty || !available} onClick={() => void start()}>Iniciar teste com IA</Button>
-      <p className="text-xs text-ink-soft">O teste conversa com uma cópia de todo o conteúdo salvo, não só com este item. Alterações não salvas do formulário não entram na conversa.</p>
+      <p className="text-xs text-ink-soft">A assistente usa todo o conteúdo salvo. Alterações não salvas do formulário não entram na conversa.</p>
       {!available && <p className="text-xs text-ink-soft">IA indisponível no momento. A prévia estática continua disponível.</p>}
     </div>}
   </aside>;

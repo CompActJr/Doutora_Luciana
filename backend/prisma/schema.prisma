@@ -260,6 +260,8 @@ model AiRequestWindow {
 model HandoffSettings {
   id String @id @default("clinic")
   hours Int @default(24)
+  // Desligado: encaminhar avisa a doutora, mas a assistente continua respondendo.
+  pauseEnabled Boolean @default(true)
 
   @@map("handoff_settings")
 }
@@ -322,6 +324,7 @@ model AutomationMessage {
   createdAt DateTime @default(now())
   @@index([sessionKey, state, availableAt])
   @@index([expiresAt])
+  @@index([createdAt])
   @@map("automation_message")
 }
 
@@ -367,4 +370,24 @@ model CalendarOAuthState {
   expiresAt        DateTime
 
   @@map("calendar_oauth_state")
+}
+
+model WhatsappPreference {
+  key String @id
+  blocked Boolean @default(false)
+  noReminders Boolean @default(true)
+  updatedAt DateTime @default(now()) @updatedAt
+  @@map("whatsapp_preference")
+}
+
+model WhatsappSafety {
+  id String @id @default("clinic")
+  until DateTime?
+  reason String?
+  failures Int @default(0)
+  lastFailureAt DateTime?
+  connectionErrors Int @default(0)
+  notice String?
+  claimedAt DateTime?
+  @@map("whatsapp_safety")
 }

@@ -142,10 +142,29 @@ test("etapa 2: versões, isolamento, simulador e conexão IA", async (t) => {
     assert.equal((await request("GET", `/simulations/${demo.id}`)).statusCode, 200);
     assert.ok((await request("GET", "/simulations")).json().items.some((item: { id: string }) => item.id === demo.id));
     assert.equal((await request("POST", `/simulations/${demo.id}/messages`, { content: "Oi", revision: 1, requestId: randomUUID() }, secondCookie)).statusCode, 409);
-    assert.equal((await request("POST", `/simulations/${demo.id}/messages`, { content: "x".repeat(2001), revision: demo.revision, requestId: randomUUID() }, secondCookie)).statusCode, 400);
+    assert.equal((await request("POST", `/simulations/${demo.id}/messages`, { content: "x".repeat(4001), revision: demo.revision, requestId: randomUUID() }, secondCookie)).statusCode, 400);
     const removable = (await request("POST", "/simulations", { mode: "demo", versionId: null })).json().simulation;
     assert.equal((await request("DELETE", `/simulations/${removable.id}`, {})).statusCode, 200);
     assert.equal((await request("GET", `/simulations/${removable.id}`)).statusCode, 404);
+  });
+  await t.test("a conversa 51 aparece no histórico e continua depois de 20 perguntas", async () => {
+    const row = await database.simulation.findUniqueOrThrow({ where: { id: demo.id } });
+    await database.simulation.createMany({ data: Array.from({ length: 50 }, () => ({
+      userId: row.userId, snapshot: JSON.parse(JSON.stringify(row.snapshot)), fingerprint: row.fingerprint, mode: "demo",
+    })) });
+    const result = await request("POST", "/simulations", { mode: "openai", versionId: firstVersion.id });
+    assert.equal(result.statusCode, 201);
+    let conversation = result.json().simulation;
+    for (let i = 0; i < 21; i++) {
+      const response = await request("POST", "/simulations/" + conversation.id + "/messages",
+        { content: "Consulta " + i, revision: conversation.revision, requestId: randomUUID() });
+      assert.equal(response.statusCode, 200, response.body);
+      conversation = response.json().simulation;
+    }
+    const list = (await request("GET", "/simulations")).json().items;
+    assert.ok(list.length > 50);
+    assert.equal(list[0].messages.length, 1);
+    assert.equal((await request("GET", "/simulations/" + conversation.id)).json().simulation.messages.length, 42);
   });
   await t.test("OpenAI ausente retorna indisponível, sem fallback silencioso e sem publicação WhatsApp", async () => {
     const status = await noAi.inject({ url: "/api/v1/ai/status", headers: { cookie: adminCookie } }); assert.equal(status.json().available, false); assert.equal(status.json().whatsappEnabled, false);

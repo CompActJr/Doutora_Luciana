@@ -38,18 +38,11 @@ export async function runAuthChecks({ page, root, pass }) {
   await page.unroute("**/api/v1/auth/sign-in/email");
   pass("Enter envia o formulário; processamento bloqueia controles e erro preserva os campos");
 
-  await page.getByRole("link", { name: "Esqueci minha senha" }).click();
-  await page.getByLabel("E-mail", { exact: true }).fill("auth-test@example.invalid");
-  await page.getByRole("button", { name: "Enviar instruções" }).click();
-  await page.getByRole("alert").waitFor();
-  assert.equal(await page.getByRole("status").count(), 0);
-  await page.goto("http://localhost:3100/redefinir-senha");
-  await page.getByRole("alert").filter({ hasText: "Link inválido" }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "Salvar nova senha" }).count(), 0);
-  await page.goto("http://localhost:3100/redefinir-senha?token=ficticio");
-  await page.getByLabel("Nova senha", { exact: true }).fill("senha-ficticia-123");
-  await page.getByLabel("Confirme a nova senha", { exact: true }).fill("senha-diferente-456");
-  await page.getByRole("button", { name: "Salvar nova senha" }).click();
-  await page.getByRole("alert").filter({ hasText: "As senhas não conferem" }).waitFor();
-  pass("Recuperação sem SMTP não simula sucesso; redefinição valida token ausente e confirmação");
+  assert.equal(await page.getByRole("link", { name: "Esqueci minha senha" }).count(), 0);
+  for (const route of ["recuperar-senha", "redefinir-senha?token=ficticio"]) {
+    await page.goto("http://localhost:3100/" + route);
+    await page.waitForURL("**/login");
+    await page.getByRole("button", { name: "Entrar", exact: true }).waitFor();
+  }
+  pass("Recuperação desativada e links antigos redirecionados para o login");
 }

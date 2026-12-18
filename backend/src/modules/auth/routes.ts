@@ -37,8 +37,8 @@ export async function registerAuthRoutes(app: FastifyInstance, { auth, database,
     // O link de recuperação emitido pelo Better Auth redireciona para a página com o token.
     const resetLink = request.method === "GET" && /^reset-password\/[A-Za-z0-9_-]+$/.test(relative);
     if (!exposedAuthRoutes.has(relative) && !resetLink) return reply.code(404).send({ message: "Rota não encontrada." });
-    if (relative === "request-password-reset" && !resetEmailEnabled) {
-      return reply.code(503).send({ message: "Recuperação por e-mail indisponível. Contate o suporte técnico." });
+    if (!resetEmailEnabled && (resetLink || relative === "reset-password" || relative === "request-password-reset")) {
+      return reply.code(404).send({ message: "Rota não encontrada." });
     }
     const headers = fromNodeHeaders(request.headers);
     const proxyIP = request.headers["x-dra-proxy-client-ip"];
@@ -77,8 +77,9 @@ export async function registerAuthRoutes(app: FastifyInstance, { auth, database,
   await registerHandoffRoutes(app, { database, currentUser });
   await registerAutomationSettingsRoutes(app, { database, currentUser });
   await registerAiUsageRoutes(app, { env, currentUser, transport: openAiUsageTransport });
-  await registerSimulationRoutes(app, { database, currentUser, provider: aiProvider ?? createAiProvider(env) });
-  await registerCalendarRoutes(app, { database, env, currentUser, provider: calendarProvider ?? (env.GOOGLE_CALENDAR_CLIENT_ID && env.GOOGLE_CALENDAR_CLIENT_SECRET ? createGoogleCalendarProvider(env.GOOGLE_CALENDAR_CLIENT_ID, env.GOOGLE_CALENDAR_CLIENT_SECRET) : undefined) });
+  const google = calendarProvider ?? (env.GOOGLE_CALENDAR_CLIENT_ID && env.GOOGLE_CALENDAR_CLIENT_SECRET ? createGoogleCalendarProvider(env.GOOGLE_CALENDAR_CLIENT_ID, env.GOOGLE_CALENDAR_CLIENT_SECRET) : undefined);
+  await registerSimulationRoutes(app, { database, currentUser, env, google, provider: aiProvider ?? createAiProvider(env) });
+  await registerCalendarRoutes(app, { database, env, currentUser, provider: google });
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof AccessError) return reply.code(error.statusCode).send({ message: error.message });

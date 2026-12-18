@@ -65,8 +65,25 @@ export async function runCalendarRebrandChecks({ page, context, database, root, 
   await fill("Consulta com conflito no ensaio", "09:30", "10:30");
   await save();
   await page.getByRole("dialog").getByRole("alert").filter({ hasText: "Já existe um compromisso" }).waitFor();
+  const toast = page.locator('[data-toast="error"]');
+  await toast.filter({ hasText: "Já existe um compromisso" }).waitFor();
+  const visibleToast = () => toast.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth &&
+      node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+  });
+  assert.ok(await visibleToast());
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.getByRole("dialog").evaluate(node => { node.scrollTop = node.scrollHeight; });
+  assert.ok(await visibleToast());
+  await toast.getByRole("button", { name: "Dispensar aviso" }).click();
+  await toast.waitFor({ state: "detached" });
+  await page.setViewportSize(desktop);
+  pass("Toast de conflito visível acima do editor no desktop e no celular");
   assert.equal(await page.getByLabel("Título da consulta", { exact: true }).inputValue(), "Consulta com conflito no ensaio");
   await fill("Consulta com conflito no ensaio", "13:00", "14:00");
+  assert.equal(await page.getByRole("dialog").getByRole("alert").count(), 0);
   await save(); await notice("Consulta criada");
   await eventButton("Consulta criada no ensaio").click();
   await page.getByLabel("Início", { exact: true }).fill("2030-03-04T12:00");
@@ -96,6 +113,17 @@ export async function runCalendarRebrandChecks({ page, context, database, root, 
   page.once("dialog", dialog => dialog.accept()); await page.getByRole("button", { name: "Cancelar consulta", exact: true }).click();
   await notice("Consulta cancelada"); await eventButton("Consulta alterada em outra aba").filter({ hasText: "Cancelada" }).waitFor();
   pass("Etag impede sobrescrita concorrente; cancelamento confirmado preserva o evento no histórico");
+
+  await eventButton("Consulta alterada em outra aba").click();
+  const removeCancelled = page.getByRole("button", { name:"Excluir consulta cancelada", exact:true });
+  page.once("dialog", dialog => dialog.dismiss());
+  await removeCancelled.click();
+  await removeCancelled.waitFor();
+  page.once("dialog", dialog => dialog.accept());
+  await removeCancelled.click();
+  await notice("Consulta excluída");
+  await eventButton("Consulta alterada em outra aba").waitFor({state:"hidden"});
+  pass("Excluir cancelada exige confirmação e retira a consulta da agenda");
 
   await eventButton("Consulta inicial fictícia").click();
   await page.getByText("As alterações afetam somente esta ocorrência.", { exact: true }).waitFor();

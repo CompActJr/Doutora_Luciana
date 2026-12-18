@@ -96,7 +96,7 @@ export async function runMobileRebrandChecks({ page, database, root, pass }) {
   await page.getByRole("button", { name: "Opções e histórico do simulador", exact: true }).click();
   await page.getByText(/^Seus testes \(/).click();
   await page.getByRole("button", { name: /Como funciona a primeira consulta/ }).first().click();
-  await page.getByRole("log").getByText(/Somente teste/).waitFor();
+  await page.getByRole("log").getByText("Hoje", { exact: true }).waitFor();
   await page.getByLabel("Mensagem de teste", { exact: true }).fill(`Como funciona a primeira consulta? ${"Contexto fictício. ".repeat(60)}`);
   await page.getByRole("button", { name: "Enviar mensagem", exact: true }).click();
   await page.waitForFunction(() => document.querySelector('input[aria-label="Mensagem de teste"]')?.value === "");
@@ -110,4 +110,32 @@ export async function runMobileRebrandChecks({ page, database, root, pass }) {
     await noOverflow();
   }
   pass("Histórico persistido, conversa longa com rolagem interna, campo em viewport reduzida e layout de 320px a tablet");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const field = page.getByLabel("Mensagem de teste", { exact: true });
+  await page.locator('form[aria-label="Enviar mensagem de teste"][aria-busy="false"]').waitFor();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const requests = [];
+  const pathPattern = "**/simulations/*/messages";
+  await page.route(pathPattern, async route => {
+    requests.push(route.request().postDataJSON().content);
+    const response = await route.fetch();
+    const json = await response.json();
+    json.simulation.messages.at(-1).calendarConfirmation = { name: "Agenda fictícia", timeZone: "America/Sao_Paulo" };
+    await gate;
+    await route.fulfill({ response, json });
+  });
+  try {
+    for (const content of ["Marcar consulta", "Sim"]) {
+      await field.fill(content);
+      await field.press("Enter");
+      await log.getByText(content, { exact: true }).waitFor();
+    }
+  } finally { release(); }
+  await log.getByText("Confirmar altera o Google Agenda.", { exact: true }).waitFor();
+  assert.equal(await field.inputValue(), "Sim");
+  assert.deepEqual(requests, ["Marcar consulta"]);
+  await page.unroute(pathPattern);
+  await field.fill("");
+  pass("Mensagem anterior à proposta volta ao campo e não confirma a agenda");
 }

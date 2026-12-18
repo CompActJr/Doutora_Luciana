@@ -29,7 +29,7 @@ export function BehaviorAdjustment(props: { compact?: boolean; stacked?: boolean
   </>;
   if (mobile) return <Sheet open onOpenChange={open => { if (!open && confirmDiscard(props.dirty)) props.onClose(); }}><SheetContent side="bottom" className="max-h-[90dvh] gap-0 px-[18px] pb-[max(18px,env(safe-area-inset-bottom))]">
     <SheetTitle className="pt-4 pr-12 pb-3 text-xl">Ajustar resposta</SheetTitle>
-    <SheetDescription className="sr-only">Revise uma regra para novos testes ou solicite uma proposta para o texto existente.</SheetDescription>
+    <SheetDescription className="sr-only">Revise uma regra para as próximas respostas ou solicite uma proposta para o texto existente.</SheetDescription>
     {content}
   </SheetContent></Sheet>;
   return <AppCard role="region" aria-label="Ajustar resposta" className={props.docked ? "block min-w-0 p-4 md:p-5" : props.stacked ? "mx-4 mb-4 block rounded-card border border-line p-4" : props.compact ? "relative z-10 col-start-1 row-start-1 mx-4 mb-4 block self-end rounded-card p-4 shadow-card" : "mt-4"}>{content}</AppCard>;

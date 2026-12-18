@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeedback } from "@/components/ui/feedback";
+
 import { useEffect, useRef, useState } from "react";
 import type { Simulation, SimulationAdjustment, SimulationAdjustmentResponse } from "@dra/contracts";
 import { apiRequest, ApiError } from "@/lib/api";
@@ -16,8 +18,8 @@ export function AdjustmentPanel({ conversation, messageIndex, available, onClose
   const [text, setText] = useState("");
   const [history, setHistory] = useState<SimulationAdjustment[]>([]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useFeedback("error");
+  const [notice, setNotice] = useFeedback("success");
   const [conflict, setConflict] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const pending = useRef<{ payload: string; id: string } | null>(null);
@@ -28,7 +30,7 @@ export function AdjustmentPanel({ conversation, messageIndex, available, onClose
     heading.current?.focus(); const controller = new AbortController();
     apiRequest<{ items: SimulationAdjustment[] }>(`/simulations/${conversation.id}/adjustments`, { signal: controller.signal }).then((result) => { if (!controller.signal.aborted) setHistory(result.items.filter((item) => item.messageIndex === messageIndex)); }).catch((e: Error) => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
-  }, [conversation.id, messageIndex]);
+  }, [conversation.id, messageIndex, setError]);
   async function generate() {
     if (responseOnly && !sources.some(source => source.id === target)) return;
     if (proposal && !confirmDiscard(text !== proposal.proposedText)) return;
@@ -49,7 +51,7 @@ export function AdjustmentPanel({ conversation, messageIndex, available, onClose
       const result = await apiRequest<SimulationAdjustmentResponse>(`/simulation-adjustments/${proposal.id}/apply`, { method: "POST", body: JSON.stringify({ text, confirmDraft: true }) });
       clearCachedResponses(); clearCachedAssistantSettings();
       setProposal(result.adjustment); setHistory((items) => items.map((item) => item.id === proposal.id ? result.adjustment : item)); setInstruction("");
-      setNotice("Ajuste salvo e em uso. Inicie outra conversa para testar; esta conversa foi preservada."); onApplied();
+      setNotice("Ajuste salvo e em uso. Teste na próxima mensagem."); onApplied();
     } catch (e) { if (e instanceof ApiError && e.status === 409) { setConflict(true); setError("O conteúdo mudou. Gere uma nova proposta antes de salvar."); } else setError(e instanceof Error ? e.message : "Não foi possível salvar o ajuste."); }
     finally { setBusy(false); }
   }
@@ -62,7 +64,7 @@ export function AdjustmentPanel({ conversation, messageIndex, available, onClose
       {!available && <p className="feedback">Configure a OpenAI para gerar propostas.</p>}
       <button className="button-secondary" disabled={busy || !available || instruction.trim().length < 3 || (responseOnly && !target)} onClick={() => void generate()}>{busy ? "Processando…" : "Gerar proposta com IA"}</button>
     </div>
-    {proposal && <div className="content-form adjustment-proposal"><details><summary>Texto atual</summary><p>{proposal.baseText}</p></details><label>Proposta editável<textarea className="field" rows={6} disabled={busy || proposal.status === "applied"} maxLength={proposal.target === "assistant" ? 4000 : 6000} value={text} onChange={(e) => setText(e.target.value)} /></label><p className="field-help">{proposal.target === "response" ? "Salvar altera o texto do assunto e limpa as outras formas de dizer." : "Salvar atualiza os limites e orientações da assistente."} Ao salvar, o ajuste passa a valer para a assistente. Conversas existentes não mudam.</p><button className="button" disabled={busy || conflict || !text.trim() || proposal.status !== "ready"} onClick={() => void apply()}>{proposal.status === "applied" ? "Ajuste salvo" : "Salvar ajuste"}</button></div>}
+    {proposal && <div className="content-form adjustment-proposal"><details><summary>Texto atual</summary><p>{proposal.baseText}</p></details><label>Proposta editável<textarea className="field" rows={6} disabled={busy || proposal.status === "applied"} maxLength={proposal.target === "assistant" ? 4000 : 6000} value={text} onChange={(e) => setText(e.target.value)} /></label><p className="field-help">{proposal.target === "response" ? "Salvar altera o texto do assunto e limpa as outras formas de dizer." : "Salvar atualiza os limites e orientações da assistente."} O ajuste vale na próxima resposta, inclusive nesta conversa.</p><button className="button" disabled={busy || conflict || !text.trim() || proposal.status !== "ready"} onClick={() => void apply()}>{proposal.status === "applied" ? "Ajuste salvo" : "Salvar ajuste"}</button></div>}
     {error && <p className="feedback feedback-error" role="alert">{error}</p>}{notice && <p className="feedback" role="status">{notice}</p>}
     {history.length > 0 && <details className="adjustment-history"><summary>Histórico de ajustes desta mensagem ({history.length})</summary><ul className="plain-list">{history.map((item) => <li key={item.id}><strong>{item.status === "applied" ? "Salvo" : item.status === "ready" ? "Proposta" : item.status === "failed" ? "Falhou" : "Em processamento"}</strong> · {item.instruction}{item.status === "ready" && <button className="text-action" disabled={busy} onClick={() => { if (!confirmDiscard(dirty)) return; setProposal(item); setText(item.proposedText ?? ""); setConflict(false); setError(""); }}>Reabrir proposta</button>}</li>)}</ul></details>}
   </section>;

@@ -1,5 +1,45 @@
 # Workflows completos e agendamento da assistente
 
+## WhatsApp em 16/12/2026 — interrupção e suspensão
+
+Decisão vigente acima dos registros históricos. A área Conversas, sua faixa,
+o contador e a devolução manual saíram do painel. Em Integrações ficam o
+WhatsApp de avisos e o prazo de retomada. Só o outro WhatsApp da doutora
+recebe os encaminhamentos, sem motivo clínico. A pausa individual permanece
+até o fim da inatividade configurada. Pedidos para parar mensagens persistem
+independentemente desse prazo. Ver [operação](PLANO_FINAL_ENTREGA.md).
+
+### Operação
+
+- Aplicar a migration aditiva `20261216000200_whatsapp_safety`, gerar o cliente Prisma
+  e atualizar API e principal juntos. O ramo de recuperação roda a cada minuto.
+  Ele verifica a Evolution e encaminha o aviso de suspensão ao número configurado.
+  A confirmação usa o ID do incidente. Aviso sem confirmação pode ser tentado
+  novamente após cinco minutos. Com a conexão caída, o aviso aguarda a volta do
+  WhatsApp. Uma falha simultânea de n8n e API exige monitoramento independente.
+- A API rejeita novos atendimentos automáticos e descarta a fila pendente ao detectar
+  desconexão, três verificações com erro, três falhas consecutivas de envio com
+  intervalo de até cinco minutos, mais de 120 entradas em um minuto ou três
+  novas tentativas de reservar uma entrega já reservada em um minuto. Valores
+  iniciais de operação, sem relação com cotas da Meta. Uma entrega já enviada ao
+  provedor não pode ser recolhida. A pausa dura pelo menos 15 minutos e a
+  retomada exige uma verificação positiva. Desligar as respostas manualmente
+  mantém o atendimento automático desligado.
+- `whatsapp_preference` guarda o identificador HMAC do remetente, a data e as
+  flags, sem texto ou telefone. Pedidos explícitos em português são detectados
+  antes da IA. O bloqueio geral cancela entregas pendentes e a memória da
+  sessão. O bloqueio de lembretes permite responder a novas perguntas. Um
+  futuro disparador de lembretes deve consultar `optedOut(tx,key,true)` antes
+  de reservar envios. Nenhum disparador foi adicionado. Não existe reativação
+  automática de consentimento. Preservar a chave de identidade e as preferências
+  ao restaurar ou substituir o transporte no ambiente definitivo.
+- A rota de configurações `GET /api/v1/handoffs` só retorna prazo e telefone de
+  avisos. A limpeza horária remove pausas vencidas. A lista de pacientes e a
+  rota de devolução foram retiradas. O simulador mantém a indicação fictícia.
+- Para verificar sem tráfego externo, usar `pnpm run test:automation` e
+  `node scripts/test-complete-workflows.mjs --safety` (n8n descartável).
+
+
 Implementação local de 15/12/2026, autorizada pelo usuário ao receber o pacote
 completo. Substitui o adiamento de agendamento automático dos planos anteriores.
 Atendimento continua restrito aos números de teste; não é ativação para pacientes.

@@ -16,7 +16,6 @@ export const fieldLabel = "grid min-w-0 gap-2 text-sm font-bold text-ink";
 const areaHints = {
   known: "As informações e respostas que a assistente usa com os pacientes.",
   assistant: "Como ela se comporta em qualquer conversa.",
-  conversations: "Os pacientes que a assistente passou para você.",
 };
 
 let cachedInUse: number | undefined;

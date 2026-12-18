@@ -81,9 +81,36 @@ export async function runDashboardRebrandChecks({ page, database, root, pass }) 
   assert.equal(await page.getByLabel("Tipo de simulação", { exact: true }).count(), 0);
   await page.getByRole("button", { name: "Opções e histórico do simulador", exact: true }).click();
   await page.getByRole("button", { name: "Iniciar conversa", exact: true }).click();
-  await page.getByLabel("Mensagem de teste", { exact: true }).fill("Como funciona a primeira consulta?");
-  await page.getByRole("button", { name: "Enviar mensagem", exact: true }).click();
-  await page.getByRole("button", { name: "Selecionar resposta para ajuste", exact: true }).click();
+  const composer = page.getByLabel("Mensagem de teste", { exact: true });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("**/simulations/*/messages", async route => { await gate; await route.continue(); }, { times: 1 });
+  try {
+    for (const message of ["Como funciona a primeira consulta?", "E quanto custa?"]) {
+      await composer.fill(message);
+      await page.getByRole("button", { name: "Enviar mensagem", exact: true }).click();
+      await page.getByRole("log").getByText(message, { exact: true }).waitFor({ timeout: 3000 });
+      assert.equal(await composer.inputValue(), "");
+    }
+    await composer.fill("Rascunho preservado");
+  } finally { release(); }
+  const replies = page.getByRole("button", { name: "Selecionar resposta para ajuste", exact: true });
+  await replies.nth(1).waitFor();
+  assert.equal(await composer.inputValue(), "Rascunho preservado");
+  await composer.fill("");
+  pass("Duas mensagens aparecem antes da primeira resposta e preservam a próxima digitação");
+  const inert = '<script type="text/plain">QA-LITERAL</script> <b data-qa="literal">teste</b> https://fatura.example.invalid';
+  let outbound=0;
+  await page.route("https://fatura.example.invalid/**", route=>{outbound++;return route.abort()});
+  await composer.fill(inert);
+  await page.getByRole("button", {name:"Enviar mensagem", exact:true}).click();
+  await replies.nth(2).waitFor();
+  const log=page.getByRole("log");
+  await log.getByText(inert,{exact:true}).waitFor();
+  assert.equal(await log.locator('script, [data-qa=literal], a[href*="fatura.example.invalid"]').count(),0);
+  assert.equal(outbound,0);
+  pass("Texto do paciente permanece literal sem criar script, tag ou link nem solicitar a URL");
+  await replies.first().click();
   const adjustment = page.getByTestId("adjustment-slot").getByRole("region", { name: "Ajustar resposta", exact: true });
   await adjustment.waitFor();
   for (const width of [1440, 1280]) {
@@ -97,7 +124,7 @@ export async function runDashboardRebrandChecks({ page, database, root, pass }) 
   await page.getByRole("button", { name: "Não informar valores", exact: true }).click();
   const before = await database.assistantBehaviorRule.count();
   await page.getByRole("button", { name: "Salvar ajuste", exact: true }).click();
-  await page.getByRole("status").filter({ hasText: "Regra salva e em uso. Inicie outra conversa" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "Regra salva e em uso. Teste na próxima mensagem" }).waitFor();
   assert.equal(await database.assistantBehaviorRule.count(), before + 1);
   pass("Simulador integrado com mockup iPhone envia conversa com IA e salva regra clicando direto na resposta do bot");
   const simulatorCard = page.getByRole("region", { name: "Simulador de atendimento" });

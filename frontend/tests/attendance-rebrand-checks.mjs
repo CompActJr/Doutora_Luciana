@@ -172,7 +172,7 @@ export async function runAttendanceRebrandChecks({ page, database, root, pass })
   await page.getByText("Há textos de exemplo aqui.").waitFor({ state: "detached" });
   assert.equal(await page.getByLabel("Nome da assistente", { exact: true }).inputValue(), "Assistente da Dra. Luciana");
   await step(/Agendamento e doutora/).click();
-  assert.match(await page.getByLabel("Passar a conversa para você quando o paciente", { exact: true }).inputValue(), /Quer marcar consulta e já informou nome, motivo e melhor período/);
+  assert.match(await page.getByLabel("Passar a conversa para você quando o paciente", { exact: true }).inputValue(), /Pede ajuda da doutora para resolver um agendamento/);
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Descartar", exact: true }).click();
   await database.assistantSettings.update({ where: { id: "clinic" }, data: { handoffMessage: assistant.handoffMessage, handoffTriggers: assistant.handoffTriggers } });

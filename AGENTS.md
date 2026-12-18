@@ -1,5 +1,75 @@
 # AGENTS.md — Painel da Dra. Luciana
 
+## Agenda e atendimento em 17/12/2026
+
+Correções locais para o relato de remarcação entre pacientes. A origem exata do incidente em homologação ainda precisa de auditoria. Antes de liberar, conferir os compromissos envolvidos e os vínculos com a titular. Não usar dados reais para reproduzir.
+
+- O identificador do WhatsApp para sessão e agenda passa a ser HMAC do número completo de origem com prefixo próprio. O opt-out continua protegendo as variações brasileiras anteriores. O workflow rejeita identificadores ambíguos. No simulador, cada conversa é uma identidade. Não reutilizar o vínculo antigo da titular entre conversas. Eventos antigos ficam no Google e bloqueiam a disponibilidade. Para autorizar pelo WhatsApp, a titular deve conferir e vincular novamente o número correto no editor. Nunca migrar por suposição de nome ou nono dígito.
+- Com vários nomes no mesmo vínculo, restringir também pelo nome completo informado no pedido. Nomes não concedem acesso por si. Sem identificação inequívoca, a titular deve conferir. Manter confirmação, rechecagem, etag, trava e idempotência. Exclusão no painel exige consulta cancelada editável, confirmação específica e versão atual.
+- Buscar até três vagas distintas por resposta conforme o período, a semana e o expediente. Confirmar somente com resposta afirmativa inequívoca à proposta pendente. Mostrar o fuso apenas no aviso da titular. No simulador comum, regras e conteúdos salvos entram na próxima resposta. Conversas abertas com versão histórica explícita mantêm a cópia escolhida.
+- Com pausa de encaminhamento desligada, avisar uma vez por 24h por contato e continuar atendendo. Com pausa ligada, não repetir o aviso durante a pausa. Enviar somente nome, final do número e categoria administrativa, nunca o texto do paciente. Intervenção manual pausa por 10 minutos após a última mensagem da doutora, mesmo com a opção desligada. Não renovar por mensagens do paciente. Invalidar proposta anterior e retomar sem saudação dentro da janela de conversa.
+- Ao publicar, atualizar API, painel e workflow principal autenticado, revisar configurações antigas de encaminhamento e aplicar as migrations pendentes em cada banco. Nenhum acesso antigo deve servir de atalho para a verificação. Validar com dois números distintos e contas fictícias em homologação.
+
+## Conversa do simulador em 17/12/2026
+
+A IA e o classificador recebem o mesmo canal do WhatsApp. Reservar os avisos da
+titular para a interface. Sem limite de quantidade de conversas ou perguntas e
+sem quota interna por minuto para o chat. O tamanho por mensagem acompanha o
+WhatsApp. Manter a memória recente e a expiração de contexto. A interface mostra
+envios imediatamente e aguarda cada revisão antes da próxima chamada. Mensagens
+escritas antes de uma proposta não autorizam mudanças na agenda.
+
+## Pausa após encaminhar desligável — 17/12/2026
+
+A pedido do usuário, para homologação, Integrações ganhou **Pausa após encaminhar**
+(`handoff_settings.pauseEnabled`, migration aditiva `20261217000100_handoff_pause_toggle`,
+`PUT /api/v1/handoffs/pause`). Ligada (padrão) mantém a pausa com retomada por
+inatividade. Desligada: encaminhar ainda avisa a doutora, mas a assistente continua
+respondendo; a resposta da doutora pelo celular não abre pausa. Trocar o estado
+encerra as pausas em curso. Publicar em homologação exige nova API, migration e frontend.
+
+## Simulador e agenda em 17/12/2026
+
+Por decisão do usuário, o simulador com IA consulta e altera o Google
+Agenda selecionado em qualquer ambiente, inclusive em produção. A opção em
+Integrações é “Permitir agendamento pela assistente”. O WhatsApp pode estar
+desligado. Compartilhar classificação, política, trava, conferência de conflitos
+e confirmação explícita com o atendimento. Mostrar o nome e fuso da agenda na
+proposta, fora da mensagem do paciente. Preservar o vínculo privado próprio do
+simulador e a confirmação por conversa. Apagar o histórico mantém os eventos.
+Demonstração continua sem acesso à agenda. Não disparar WhatsApp pelo simulador.
+Esta decisão substitui os registros históricos sobre o simulador sem ações.
+
+## WhatsApp em 16/12/2026 — interrupção e suspensão
+
+Decisão vigente acima dos registros históricos. A área Conversas, sua faixa,
+o contador e a devolução manual saíram do painel. Em Integrações ficam o
+WhatsApp de avisos e o prazo de retomada. Só o outro WhatsApp da doutora
+recebe os encaminhamentos, sem motivo clínico. A pausa individual permanece
+até o fim da inatividade configurada. Pedidos para parar mensagens persistem
+independentemente desse prazo. Ver [operação](docs/N8N_COMPLETO_AGENDAMENTO.md).
+
+## Acesso em 16/12/2026
+
+Por decisão do usuário, a entrega dispensa serviço de e-mail. Recuperação
+por e-mail desativada no servidor e no painel. Preservar login, troca de
+senha autenticada e sessões. Orientações anteriores sobre ativar recuperação
+ou exigir envio são históricas. Em caso de esquecimento, recorrer ao suporte.
+
+## Preferência: principal usando subworkflows — 15/12/2026
+
+Usuário escolheu aproveitar efetivamente os sete subworkflows dos colegas.
+Plano em [docs/PLANO_INTEGRACAO_SUBWORKFLOWS.md](docs/PLANO_INTEGRACAO_SUBWORKFLOWS.md).
+Nesta rodada foi solicitada análise/planejamento: nenhuma troca de execução foi
+feita. Desenho proposto: API planeja sem executar a ferramenta, principal chama
+o subworkflow correspondente, subworkflow chama API para validar/consultar/
+preparar/executar, principal finaliza e entrega. Preservar agenda selecionada,
+confirmação, idempotência, pausa e as correções atuais. Retornar um resultado já
+executado pela API e só depois chamar o subworkflow não atende à preferência.
+O plano não reintroduz agente/prompt/planilha paralelos no n8n. A recomendação
+anterior de manter API direta foi substituída pela preferência do usuário;
+a descrição da implementação vigente abaixo permanece como histórico técnico.
+
 ## Workflows completos e agenda pela assistente — 15/12/2026
 
 Usuário autorizou implementar agora, substituindo o adiamento histórico de F20.
@@ -215,7 +285,7 @@ Referência funcional principal: [docs/PLANO_DO_PROJETO.md](docs/PLANO_DO_PROJET
 - Base de conhecimento em `/conhecimento`: cadastro, busca, filtros, revisão, edição e desativação/reativação de informações. Configuração única em `/assistente`: apresentação, tom, limites, encaminhamento e agendamento; GET sem cadastro retorna nulo, sem criar dados.
 - A pedido do usuário, o desenvolvimento foi preenchido com 7 respostas e 5 informações `[EXEMPLO]` em revisão e uma configuração demonstrativa da assistente. `pnpm run demo:seed` é manual, somente local e idempotente; não sobrescreve conteúdo existente nem é executado ao iniciar a aplicação. Esses exemplos precisam de revisão clínica e não foram publicados.
 - Versões em `/configuracoes/versoes`: cópia completa imutável, ativação transacional e restauração em nova versão pela doutora. Não altera WhatsApp ou rascunhos existentes. Itens ativos precisam estar revisados antes da ativação interna.
-- Simulador em `/simulador`, com conversas persistidas privadas por usuário e conteúdo fixo por conversa. Modos demonstrativo sem IA e OpenAI explícitos. Até 50 testes/usuário e 20 perguntas/conversa, com revisão, idempotência e trava de processamento.
+- Simulador em `/simulador`, com conversas persistidas privadas por usuário e conteúdo fixo por conversa. Modos demonstrativo sem IA e OpenAI explícitos. Sem limite de quantidade de testes ou perguntas, com revisão, idempotência e trava de processamento.
 - Sugestões de variações OpenAI editáveis, sem salvamento automático. Adaptador Responses configurável somente no backend por `OPENAI_API_KEY` e `OPENAI_MODEL`; ambos ausentes no desenvolvimento. Testes usam provedor fictício isolado, sem chamadas pagas. Integrações em `/configuracoes/integracoes` e OpenAPI autenticada em `/api/v1/openapi.json`.
 - Agenda em `/agenda`, exclusiva de admin: conexão OAuth Google com PKCE/state, seleção de agenda editável/fuso, vistas dia/semana/mês, criação/reagendamento/cancelamento manual. Fonte dos eventos é Google, sem cópia local de dados clínicos. Eventos de dia inteiro/especiais/com convidados são somente leitura; ocorrências recorrentes são tratadas individualmente.
 - Credenciais Google exclusivamente no backend: `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET`, `GOOGLE_CALENDAR_TOKEN_KEY` (64 hex, chave própria AES-256-GCM). Sem configuração, mostrar somente indisponibilidade; orientações técnicas ficam na documentação interna. Nunca simular autorização ou horários reais. Fixtures de teste isoladas não comprovam conexão externa.

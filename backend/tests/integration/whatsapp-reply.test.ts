@@ -119,9 +119,10 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
     failure = undefined;
   });
 
-  await t.test("encaminhar pausa só aquele paciente, avisa a doutora e devolver retoma", async () => {
+  await t.test("encaminhar pausa só aquele paciente, avisa a doutora e retoma por inatividade", async () => {
     const origin = env.APP_ORIGIN;
-    const login = await app.inject({ method: "POST", url: "/api/v1/auth/sign-in/email", headers: { origin, "content-type": "application/json" }, payload: credentials });
+    // Origem fictícia por suíte para não acumular logins de outras suítes no mesmo IP.
+    const login = await app.inject({ remoteAddress: "192.0.2.72", method: "POST", url: "/api/v1/auth/sign-in/email", headers: { origin, "content-type": "application/json" }, payload: credentials });
     assert.equal(login.statusCode, 200);
     const cookie = [login.headers["set-cookie"]].flat().map((value) => String(value).split(";")[0]).join("; ");
     const panel = async (method: "GET" | "POST" | "PUT", path: string, payload?: object) => app.inject({ method, url: `/api/v1/handoffs${path}`, headers: { cookie, ...(payload ? { origin, "content-type": "application/json" } : {}) }, payload });
@@ -137,7 +138,7 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
     for(let i=0;i<3;i++){
       next=aiReply("Descartar",trigger);
       const booking=(await send({...message,messageId:"booking-"+i,text:"Sou Ana fictícia, quero marcar uma limpeza à tarde."})).json();
-      assert.ok(booking.handoff&&booking.alert);
+      assert.ok(booking.handoff&&booking.alert); assert.match(booking.alert.text,/Assunto: Agendamento/); assert.doesNotMatch(booking.alert.text,/limpeza/i);
       assert.equal(booking.text,"Fale com a doutora");
       assert.ok(calls.at(-1)?.instructions.includes(trigger));
       assert.equal((await database.whatsappHandoff.findFirstOrThrow()).reason,trigger);
@@ -150,8 +151,10 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
     assert.equal(passed.alert.number, "5521912345678");
     assert.match(passed.alert.text, /Ana fictícia \(final 4321\)/);
     assert.ok(!passed.alert.text.includes(allowed) && !passed.alert.text.includes("Humano"), "aviso sem número completo nem motivo");
-    let { items } = (await panel("GET", "")).json();
-    assert.equal(items.length, 1); assert.equal(items[0].reason, "Humano"); assert.equal(items[0].alertSentAt, null); assert.equal("phoneKey" in items[0], false);
+    assert.deepEqual((await panel("GET","")).json(),{resumeHours:24,pauseEnabled:true,alertPhone:"5521912345678"});
+    assert.doesNotMatch(passed.alert.text,/conversas|devolver/i);
+    let items = await database.whatsappHandoff.findMany();
+    assert.equal(items.length, 1); assert.equal(items[0].reason, "Humano"); assert.equal(items[0].alertSentAt, null);
     assert.equal(passed.alert.id, items[0].id);
     const stored = JSON.stringify(await database.whatsappHandoff.findMany());
     assert.ok(!stored.includes("reclamar"), "texto do paciente não é guardado");
@@ -163,18 +166,18 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
     // Pausada: nem texto, nem áudio, nem o mesmo número sem o 9º dígito recebem resposta.
     for (const payload of [message, { from: allowed, messageId: "AUD-P", media: "audio" }, { ...message, from: "551187654321" }]) assert.deepEqual((await send(payload)).json(), { action: "ignore" });
     assert.equal(calls.length, before + 1, "IA não é chamada durante a pausa");
-    ({ items } = (await panel("GET", "")).json());
+    items = await database.whatsappHandoff.findMany();
     assert.ok(items[0].alertSentAt && items[0].lastMessageAt);
 
-    // Lembrete: só depois de 12 horas sem devolver.
+    // Sem repetição durante a mesma pausa.
     await database.whatsappHandoff.updateMany({ data: { alertRequestedAt: new Date(Date.now() - 13 * 3_600_000) } });
     const reminder = (await send(message)).json();
-    assert.equal(reminder.action, "ignore"); assert.match(reminder.alert.text, /escreveu de novo/);
+    assert.equal(reminder.action, "ignore"); assert.equal(reminder.alert,undefined);
     assert.deepEqual((await send(message)).json(), { action: "ignore" });
 
     next = aiReply("Voltei a responder.");
-    assert.equal((await panel("POST", `/${items[0].id}/release`, {})).statusCode, 200);
-    assert.equal(await database.whatsappHandoff.count(), 0, "devolver apaga os dados do paciente");
+    assert.equal((await panel("POST", "/"+items[0].id+"/release", {})).statusCode,404);
+    await database.whatsappHandoff.updateMany({data:{resumeAt:new Date(Date.now()-1)}});
     assert.equal((await send(message)).json().text, "Voltei a responder.");
 
     const opened = (await send({...message,text:"Quero falar com um humano"})).json();
@@ -182,16 +185,31 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
     const id = opened.alert.id;
     await database.whatsappHandoff.update({where:{id},data:{createdAt:new Date(Date.now()-3*3600000)}});
     assert.equal((await panel("PUT","/resume",{hours:2})).json().resumeHours,2);
-    assert.equal((await panel("GET","")).json().items.length,0);
+    assert.equal(await database.whatsappHandoff.count({where:{resumeAt:{gt:new Date()}}}),0);
     assert.equal((await panel("PUT","/resume",{hours:36})).json().resumeHours,36);
     assert.equal((await send(message)).json().text,"Voltei a responder.");
     const reopened = (await send({...message,text:"Quero falar com um humano"})).json();
     assert.notEqual(reopened.alert.id,id);
-    await panel("POST","/"+id+"/release",{});
-    const active = (await panel("GET","")).json().items[0];
-    assert.equal(Date.parse(active.resumeAt)-Date.parse(active.createdAt),36*3600000);
-    await panel("POST","/"+active.id+"/release",{});
+    const active = await database.whatsappHandoff.findFirstOrThrow();
+    assert.equal(+active.resumeAt - +active.createdAt,36*3600000);
+    await database.whatsappHandoff.deleteMany();
     await panel("PUT","/resume",{hours:24});
+
+    // Pausa desligada: o encaminhamento avisa a doutora e a assistente segue respondendo.
+    await database.whatsappHandoff.create({ data: { phone: allowed, phoneKey: "551187654321", reason: "Humano" } });
+    assert.equal((await panel("PUT","/pause",{enabled:"no"})).statusCode,400);
+    assert.equal((await app.inject({method:"PUT",url:"/api/v1/handoffs/pause",headers:{origin},payload:{enabled:false}})).statusCode,401);
+    assert.deepEqual((await panel("PUT","/pause",{enabled:false})).json(),{pauseEnabled:false});
+    assert.equal((await panel("GET","")).json().pauseEnabled,false);
+    assert.equal(await database.whatsappHandoff.count({where:{resumeAt:{gt:new Date()}}}),0,"desligar libera as pausas em curso");
+    const free = (await send({...message,text:"Quero falar com um humano"})).json();
+    assert.ok(free.handoff && free.alert); assert.match(free.alert.text,/continua respondendo/);
+    assert.equal((await send(message)).json().text,"Voltei a responder.","sem pausa depois de encaminhar");
+    const again = (await send({...message,text:"Quero falar com um humano"})).json();
+    assert.match(again.text,/Já encaminhei/); assert.equal(again.alert,undefined);
+    assert.deepEqual((await panel("PUT","/pause",{enabled:true})).json(),{pauseEnabled:true});
+    assert.equal((await send(message)).json().text,"Voltei a responder.","religar não silencia quem foi encaminhado sem pausa");
+    await database.whatsappHandoff.deleteMany();
 
     // Resposta que já estava sendo escrita quando a conversa passou não sai.
     during = async () => { during = undefined; await database.whatsappHandoff.create({ data: { phone: allowed, phoneKey: "551187654321", reason: "Humano" } }); };

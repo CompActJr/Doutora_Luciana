@@ -1,12 +1,14 @@
 "use client";
 
+import { useFeedback } from "@/components/ui/feedback";
+
 import { useState } from "react";
 import { apiRequest } from "@/lib/api";
 import { Icon } from "@/components/ui/icon";
 
 export function LogoutButton({ showLabel = false }: { showLabel?: boolean }) {
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useFeedback("error");
   return <>
     <button className="icon-button" data-panel-exit disabled={pending} aria-label={pending ? "Saindo…" : "Sair"} title="Sair" onClick={async () => {
       setPending(true); setError("");

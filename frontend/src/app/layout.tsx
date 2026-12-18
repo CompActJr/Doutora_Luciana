@@ -1,3 +1,4 @@
+import { FeedbackProvider } from "@/components/ui/feedback";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { manrope } from "./fonts";
@@ -11,5 +12,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
-  return <html lang="pt-BR" className={manrope.variable}><body>{children}</body></html>;
+  return <html lang="pt-BR" className={manrope.variable}><body><FeedbackProvider>{children}</FeedbackProvider></body></html>;
 }

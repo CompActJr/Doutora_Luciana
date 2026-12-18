@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Environment } from "../../config/env.js";
 import { AccessError } from "../users/service.js";
 
-export type AiInput = { instructions: string; input: string; variations?: boolean; adjustment?: boolean; reply?: boolean; calendarDecision?: boolean };
+export type AiInput = { instructions: string; input: string; variations?: boolean; adjustment?: boolean; reply?: boolean; proposalReply?: boolean; calendarDecision?: boolean };
 export type AiProvider = { model: string; generate: (input: AiInput) => Promise<string> };
 export function createAiProvider(env: Environment, transport: typeof fetch = fetch): AiProvider | undefined {
   if (!env.OPENAI_API_KEY || !env.OPENAI_MODEL) return undefined;
@@ -13,10 +13,15 @@ export function createAiProvider(env: Environment, transport: typeof fetch = fet
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.OPENAI_API_KEY}` },
         body: JSON.stringify({ model: env.OPENAI_MODEL, store: false, instructions: input.instructions, input: input.input,
           max_output_tokens: 1800, tools: [],
-          ...(input.calendarDecision ? { text: { format: { type: "json_schema", name: "calendar_decision", strict: true, schema: {
-            type: "object", properties: { action: { type: "string", enum: ["none", "availability", "list", "book", "reschedule", "cancel", "confirm"] }, date: { type: "string" }, start: { type: "string" }, eventId: { type: "string" }, name: { type: "string" } }, required: ["action", "date", "start", "eventId", "name"], additionalProperties: false,
+          ...(input.proposalReply ? { text: { format: { type:"json_schema", name:"proposal_reply", strict:true, schema:{
+            type:"object", properties:{
+              intent:{ type:"string", enum:["accept","decline","change","unclear","other"] },
+              unconditional:{type:"boolean"}, evidence:{type:"string"}
+            }, required:["intent","unconditional","evidence"], additionalProperties:false
+          } } } } : input.calendarDecision ? { text: { format: { type: "json_schema", name: "calendar_decision", strict: true, schema: {
+            type: "object", properties: { action: { type: "string", enum: ["none", "availability", "list", "book", "reschedule", "cancel", "confirm"] }, week:{type:["string","null"],enum:["current","next",null]}, period:{type:["string","null"],enum:["morning","afternoon","evening",null]}, date: { type: "string" }, start: { type: "string" }, eventId: { type: "string" }, name: { type: "string" } }, required: ["action", "week", "period", "date", "start", "eventId", "name"], additionalProperties: false,
           } } } } : input.reply ? { text: { format: { type: "json_schema", name: "reply", strict: true, schema: {
-            type: "object", properties: { mensagem: { type: "string" }, passar_para_doutora: { type: "boolean" }, situacao: { type: "string" } }, required: ["mensagem", "passar_para_doutora", "situacao"], additionalProperties: false,
+            type: "object", properties: { mensagem: { type: "string" }, passar_para_doutora: { type: "boolean" }, situacao: { type: "string" }, termo_duvidoso: { type: ["string", "null"] } }, required: ["mensagem", "passar_para_doutora", "situacao", "termo_duvidoso"], additionalProperties: false,
           } } } } : input.adjustment ? { text: { format: { type: "json_schema", name: "adjustment", strict: true, schema: {
             type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false,
           } } } } : input.variations ? { text: { format: { type: "json_schema", name: "variations", strict: true, schema: {

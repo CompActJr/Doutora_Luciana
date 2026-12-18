@@ -1,3 +1,4 @@
+import { protectedReply } from "../ai/privacy.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { SimulationMessage } from "@dra/contracts";
@@ -9,7 +10,7 @@ import { contentId, parseContent } from "../content/validation.js";
 import { saveAndPublish } from "../content/versions.js";
 
 const publicAdjustment = ({ userId: _user, requestId: _request, context: _context, ...item }: SimulationAdjustment) => item;
-const inputSchema = z.strictObject({ requestId: z.uuid(), messageIndex: z.number().int().min(0).max(39), instruction: z.string().trim().min(3).max(2000), target: z.enum(["response", "assistant"]), responseId: z.uuid().nullable() });
+const inputSchema = z.strictObject({ requestId: z.uuid(), messageIndex: z.number().int().min(0).max(2_147_483_647), instruction: z.string().trim().min(3).max(2000), target: z.enum(["response", "assistant"]), responseId: z.uuid().nullable() });
 type Services = { database: ReturnType<typeof createDatabase>; currentUser: (request: FastifyRequest) => Promise<{ id: string }>; provider?: AiProvider; quota: (userId: string) => Promise<void> };
 
 export async function registerAdjustmentRoutes(app: FastifyInstance, { database, currentUser, provider, quota }: Services) {
@@ -39,7 +40,8 @@ export async function registerAdjustmentRoutes(app: FastifyInstance, { database,
     if (!provider) throw new AccessError(503, "Configure a OpenAI para gerar propostas de ajuste.");
     await quota(user.id);
     const baseText = "answer" in source ? source.answer : source.boundaries;
-    const context = { question: messages[input.messageIndex - 1]?.content ?? "", answer: selected.content, fingerprint: conversation.fingerprint, versionId: conversation.versionId };
+    const question = messages[input.messageIndex - 1]?.content ?? "";
+    const context = { question: protectedReply(question) ? "[mensagem omitida]" : question, answer: selected.content, fingerprint: conversation.fingerprint, versionId: conversation.versionId };
     const adjustment = await database.simulationAdjustment.create({ data: { requestId: input.requestId, userId: user.id, simulationId: id, messageIndex: input.messageIndex, target: input.target, responseId: input.responseId, baseRevision: source.revision, baseText, instruction: input.instruction, context } }).catch(() => { throw new AccessError(409, "Pedido já recebido. Atualize os ajustes da conversa."); });
     try {
       const raw = await provider.generate({ adjustment: true,

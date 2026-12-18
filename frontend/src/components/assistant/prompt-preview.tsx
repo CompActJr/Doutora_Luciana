@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeedback } from "@/components/ui/feedback";
+
 import { useEffect, useState } from "react";
 import type { AssistantPromptPreviewResponse, AssistantSettingsInput } from "@dra/contracts";
 import { apiRequest } from "@/lib/api";
@@ -8,7 +10,7 @@ import { Button } from "@/components/ui/button";
 // Mostra o texto montado pelo servidor, o mesmo enviado à IA. Não chama a IA.
 export function PromptPreview({ input, dirty }: { input: AssistantSettingsInput; dirty: boolean }) {
   const [text, setText] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useFeedback("error");
   const [attempt, setAttempt] = useState(0);
   const payload = JSON.stringify(input);
   useEffect(() => {
@@ -17,7 +19,7 @@ export function PromptPreview({ input, dirty }: { input: AssistantSettingsInput;
       .then(({ instructions }) => { if (!controller.signal.aborted) { setText(instructions); setError(""); } })
       .catch((cause) => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Não foi possível montar o texto."); });
     return () => controller.abort();
-  }, [payload, attempt]);
+  }, [payload, attempt, setError]);
   if (error) return <div role="alert" className="text-sm text-danger-700"><p>{error}</p><Button className="mt-3" variant="secondary" onClick={() => setAttempt(value => value + 1)}>Tentar novamente</Button></div>;
   if (!text) return <p role="status" className="text-sm text-ink-soft">Montando o texto…</p>;
   return <div className="grid gap-4">

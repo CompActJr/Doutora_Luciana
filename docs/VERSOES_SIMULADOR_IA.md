@@ -41,7 +41,7 @@ Dois modos explícitos:
 1. **Demonstrativa, sem IA:** busca textual e seleção de resposta cadastrada, considerando as últimas perguntas. Não é uma avaliação de inteligência ou equivalência com o bot.
 2. **IA real, OpenAI:** usa a conexão configurada no backend. Sem configuração, retorna indisponibilidade e a opção fica desabilitada. Não há substituição silenciosa pelo modo demonstrativo.
 
-Até 50 conversas por usuário e 20 perguntas por conversa. Perguntas têm até 2000 caracteres; respostas, até 6000. É possível reabrir e excluir testes. Os testes ficam na tabela própria `simulation`; não existem destinatário, número WhatsApp, ferramenta de envio ou chamada n8n.
+O simulador não limita o número de conversas, perguntas ou envios por minuto. Cada mensagem aceita até 4.000 caracteres como no WhatsApp. A lista retorna a primeira mensagem e o histórico completo é carregado ao abrir. O envio aparece imediatamente e os pedidos seguem em ordem. A IA recebe o mesmo canal do WhatsApp. Não há envio externo pelo WhatsApp. O agendamento em Integrações permite escrita real no Google Agenda após confirmação. Mensagens enfileiradas antes de uma proposta voltam ao campo de texto para revisão.
 
 O motor recupera até cinco conteúdos ativos por busca textual, usando até as últimas três perguntas para seleção. A IA recebe as últimas 12 mensagens, conteúdos selecionados e regras da assistente. O painel mostra os conteúdos **fornecidos como contexto**, sem afirmar que o modelo utilizou todos. Encaminhamento explícito usa a mensagem configurada. Sem informações suficientes, as instruções pedem encaminhamento humano, sem inventar políticas, preços ou disponibilidade.
 
@@ -76,7 +76,7 @@ docker compose --env-file .env -f compose.yaml -f compose.dev.yaml up -d --no-bu
 
 Em `/configuracoes/integracoes`, o estado mostra presença da configuração e nome do modelo, sem exibir chave. **Não verifica saldo, acesso ao modelo ou conexão externa.** Neste desenvolvimento, chave e modelo continuam ausentes; nenhuma chamada paga foi realizada.
 
-O endpoint externo é fixo (`https://api.openai.com/v1/responses`), sem redirecionamento ou ferramentas, com timeout de 35 segundos, `store: false` e até 1800 tokens de saída. `store: false` não substitui as políticas de tratamento de dados do provedor. Quota persistida de dez solicitações reais por minuto/usuário, compartilhada entre simulador e sugestões. Erros externos não expõem headers, corpos, chaves ou mensagens internas.
+O endpoint externo é fixo (`https://api.openai.com/v1/responses`), sem redirecionamento ou ferramentas, com timeout de 35 segundos, `store: false` e até 1800 tokens de saída. `store: false` não substitui as políticas de tratamento de dados do provedor. A quota interna de dez solicitações por minuto é exclusiva de sugestões e propostas de ajuste. O provedor pode aplicar os próprios limites. Erros externos não expõem headers, corpos, chaves ou mensagens internas.
 
 ## API e migration
 

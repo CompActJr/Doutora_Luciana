@@ -1,3 +1,5 @@
+import { lockSafety, optedOut, recordStop, stopRequest, suspended } from "./safety.js";
+import { patientKey } from "./scheduling.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { AutomationContentResponse, WhatsappReplyResponse } from "@dra/contracts";
@@ -7,7 +9,7 @@ import { snapshotFromJson } from "../content/versions.js";
 import { inService, respond } from "../ai/engine.js";
 import { createAiProvider } from "../ai/provider.js";
 import { AccessError } from "../users/service.js";
-import { isPaused, openHandoff, phoneKey, touchPaused } from "../handoffs/service.js";
+import { alreadyForwarded, isPaused, openHandoff, phoneKey, touchPaused } from "../handoffs/service.js";
 import { contentId } from "../content/validation.js";
 import { createAutomationRuntime, registerRuntimeRoutes } from "./runtime.js";
 
@@ -83,6 +85,10 @@ export async function registerAutomationRoutes(app: FastifyInstance, services: A
     const input = parsed.data;
     if (!isAllowedNumber(env.WHATSAPP_TEST_ALLOWED_NUMBERS, input.from)) return { action: "ignore" as const };
     const settings=await database.automationSettings.findUnique({where:{id:"clinic"}});
+    const key=patientKey(settings?.identitySecret??env.BETTER_AUTH_SECRET,phoneKey(input.from));
+    const stop=stopRequest(input.text);
+    if(stop)await database.$transaction(async tx=>{await lockSafety(tx);await recordStop(tx,key,stop);});
+    if(stop||await optedOut(database,key)||await suspended(database))return {action:"ignore"};
     if(settings && !createAutomationRuntime(services).allowed(settings,input.from))return {action:"ignore"};
     // A doutora assumiu: nenhuma resposta automática, nem para áudio ou imagem.
     const paused = await touchPaused(database, input.from, env.APP_ORIGIN);
@@ -101,8 +107,10 @@ export async function registerAutomationRoutes(app: FastifyInstance, services: A
     const messages = [...input.history.map(({ role, content }) => ({ role, content })), { role: "user" as const, content: input.text }];
     try {
       const answer = await respond(snapshot, messages, "openai", provider);
+      if(await optedOut(database,key)||await suspended(database))return {action:"ignore"};
       if (answer.handoff) {
-        const opened = await openHandoff(database, { from: input.from, name: input.name, reason: answer.handoff.reason }, env.APP_ORIGIN);
+        const opened = await openHandoff(database, { from: input.from, name: input.name, reason: answer.handoff.reason, text:input.text }, env.APP_ORIGIN);
+        if (opened?.repeated) return {action:"reply",text:alreadyForwarded,versionId:release.version.id};
         if (!opened) return { action: "ignore" };
         request.log.info({ event: "automation.whatsapp.handoff", versionId: release.version.id, requestId: request.id }, "Conversa passada para a doutora");
         return { action: "reply", text: answer.content, versionId: release.version.id, handoff: true, ...opened };
@@ -117,10 +125,11 @@ export async function registerAutomationRoutes(app: FastifyInstance, services: A
     }
   });
 
-  // O n8n confirma que o aviso saiu; sem confirmação, o painel mostra que não foi entregue.
+  // O n8n confirma o aviso de encaminhamento ou de suspensão pelo identificador.
   app.post("/whatsapp/alerts/:id/sent", async (request, reply) => {
     const parsed = contentId.safeParse(request.params);
     if (!parsed.success) return reply.code(400).send({ message: "Aviso inválido." });
+    await database.whatsappSafety.updateMany({where:{notice:parsed.data.id},data:{notice:null,claimedAt:null}});
     await database.whatsappHandoff.updateMany({ where: { id: parsed.data.id }, data: { alertSentAt: new Date() } });
     return { success: true };
   });

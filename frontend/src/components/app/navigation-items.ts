@@ -1,7 +1,6 @@
 export const attendanceItems = [
   { href: "/respostas", label: "O que ela sabe" },
   { href: "/assistente", label: "Assistente" },
-  { href: "/conversas", label: "Conversas" },
 ] as const;
 
 export function isAttendancePath(pathname: string) {

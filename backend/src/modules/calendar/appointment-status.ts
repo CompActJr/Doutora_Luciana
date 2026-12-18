@@ -52,7 +52,8 @@ export function appointmentStatusPatch(source: GoogleEvent, requested: Appointme
   const availability = desired === "cancelled" ? { transparency: "transparent" as const } : current === "cancelled" ? { transparency: "opaque" as const } : {};
   if (desired === null) {
     // Estado obsoleto só é apagado por escolha explícita; GET nunca o altera.
-    return requested === null ? { ...availability, extendedProperties: { private: { [appointmentStateKey]: null } } } : {};
+    if (requested !== null || source.extendedProperties?.private?.[appointmentStateKey] === undefined) return {};
+    return { ...availability, extendedProperties: { private: { [appointmentStateKey]: null } } };
   }
   const timing = body ?? { start: { dateTime: source.start.dateTime! }, end: { dateTime: source.end.dateTime! } };
   return { ...availability, extendedProperties: { private: { [appointmentStateKey]: appointmentState(source.id, desired, timing, now) } } };

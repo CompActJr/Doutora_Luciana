@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeedback } from "@/components/ui/feedback";
+
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AssistantSettings, AssistantSettingsInput, AssistantSettingsResponse } from "@dra/contracts";
 import { ApiError, apiRequest } from "@/lib/api";
@@ -23,8 +25,9 @@ const recommendedForm: Form = toForm(recommended as AssistantSettings);
 const message = (error: unknown) => error instanceof Error ? error.message : "Não foi possível concluir a operação.";
 const styles = [{ title: "Acolhedor", hint: "Gentil, próximo, tranquilizador" }, { title: "Profissional", hint: "Cordial e mais formal" }, { title: "Objetivo", hint: "Direto, poucas palavras" }, { title: "Descontraído", hint: "Leve, pode usar emojis" }];
 function parseTone(tone: string) {
-  const match = /^Estilo: (Acolhedor|Profissional|Objetivo|Descontraído)?\nTamanho das mensagens: (Curtas|Médias|Detalhadas)?\n\n([\s\S]*)$/.exec(tone);
-  return match ? { style: match[1] ?? "", length: match[2] ?? "", notes: match[3] } : { style: styles.find(item => item.title.toLowerCase() === tone.toLowerCase())?.title ?? "", length: "", notes: tone };
+  // A API remove espaços e quebras finais quando a doutora deixa as notas vazias.
+  const match = /^Estilo: (Acolhedor|Profissional|Objetivo|Descontraído)?\nTamanho das mensagens: ?(Curtas|Médias|Detalhadas)?(?:\n\n([\s\S]*))?$/.exec(tone);
+  return match ? { style: match[1] ?? "", length: match[2] ?? "", notes: match[3] ?? "" } : { style: styles.find(item => item.title.toLowerCase() === tone.toLowerCase())?.title ?? "", length: "", notes: tone };
 }
 
 const lastStep = 3;
@@ -37,8 +40,8 @@ export function AssistantWorkspace() {
   const [loaded, setLoaded] = useState(() => cachedAssistantSettings.loaded);
   const [busy, setBusy] = useState(() => !cachedAssistantSettings.loaded);
   const [conflict, setConflict] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useFeedback("error");
+  const [notice, setNotice] = useFeedback("success");
   const [reload, setReload] = useState(0);
   const [step, setStep] = useState(0);
   const dirty = JSON.stringify(form) !== JSON.stringify(saved ? toForm(saved) : emptyForm);
@@ -58,7 +61,7 @@ export function AssistantWorkspace() {
     }).catch((error) => { if (!controller.signal.aborted) setError(message(error)); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [reload]);
+  }, [reload, setError]);
 
   function update<K extends keyof Form>(key: K, value: Form[K]) { setForm((previous) => ({ ...previous, [key]: value })); setNotice(""); }
   function reopen() {
@@ -128,13 +131,14 @@ export function AssistantWorkspace() {
             <fieldset><legend className="mb-2 text-sm font-bold">Estilo</legend><div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{styles.map(item => <label key={item.title} className={`cursor-pointer rounded-field border p-3 ${tone.style === item.title ? "border-navy-900 bg-navy-50 ring-1 ring-navy-900" : "border-line-strong bg-ivory-soft"}`}><input type="radio" name="tone-style" value={item.title} checked={tone.style === item.title} onChange={() => changeTone({ style: item.title })} className="mx-auto mb-2 block accent-navy-900" /><strong className="block text-sm">{item.title}</strong><span className="mt-1 block text-xs font-normal text-ink-soft">{item.hint}</span></label>)}</div></fieldset>
             <div><p className="mb-2 text-sm font-bold">Tamanho das mensagens</p><Segmented label="Tamanho das mensagens" value={tone.length} onValueChange={value => changeTone({ length: value })} options={[{ value: "Curtas", label: "Curtas" }, { value: "Médias", label: "Médias" }, { value: "Detalhadas", label: "Detalhadas" }]} /></div>
             <label className={fieldLabel}>Como ela deve falar<textarea aria-label="Tom de voz" className="field" rows={4} required maxLength={Math.max(0, 2000 - toneOverhead)} value={tone.notes} onChange={event => changeTone({ notes: event.target.value })} /><span className="text-xs font-normal text-ink-soft">{form.tone.length} de 2000 caracteres, incluindo estilo e tamanho.</span></label>
+            <p className="text-sm text-ink-soft">Diga quando usar cada expressão. Por exemplo, “Ao informar o endereço, comece com ‘Claro!’”. A assistente segue as mesmas orientações no simulador e no WhatsApp. Depois de salvar, teste na próxima mensagem da conversa aberta.</p>
             {suggestButton("tone", "Tom de voz")}
           </>}
-          {index === 1 && textField("boundaries", "O que ela não deve fazer", "Uma orientação por linha. Ex.: “Não informe valores pelo WhatsApp.” Não diagnosticar, não prescrever e não inventar informações já são regras fixas do sistema. Até 4000 caracteres.", 4000, 7)}
+          {index === 1 && textField("boundaries", "O que ela não deve fazer", "Use uma orientação por linha. Para mudar como ela redireciona a conversa, escreva algo como “Se o assunto fugir da clínica, ofereça ajuda com consultas, sem fazer perguntas”. O sistema sempre proíbe diagnosticar, prescrever e inventar informações. Até 4000 caracteres.", 4000, 7)}
           {index === 2 && <>
           {textField("schedulingInstructions", "Quando o paciente quiser marcar consulta", "Defina o que perguntar quando o agendamento automático estiver desligado ou faltar um horário. Até 2000 caracteres.", 2000)}
           {textField("triggers", "Passar a conversa para você quando o paciente", "Exemplo de situação — Quer marcar consulta e já informou nome, motivo e melhor período. Uma situação por linha, até 20. A IA entende a situação mesmo com outras palavras. Uma palavra sozinha, como “urgência”, sempre passa a conversa.", 6020, 6)}
-          {textField("handoffMessage", "O que ela diz ao passar a conversa", "O paciente recebe este texto, a conversa aparece em “Conversas” e a assistente para de responder esse paciente até a retomada automática ou a devolução manual. Até 3000 caracteres.", 3000)}
+          {textField("handoffMessage", "O que ela diz ao passar a conversa", "O paciente recebe este texto, a assistente pausa essa conversa e avisa o WhatsApp configurado em Integrações. A retomada é automática após inatividade. Até 3000 caracteres.", 3000)}
           </>}
           {index === 3 && step === 3 && loaded && <PromptPreview input={toInput(form)} dirty={dirty} />}
 

@@ -4,8 +4,8 @@ import type { AutomationCommandRef, AutomationOutcome, AutomationPlan } from "@d
 import { Prisma, type AutomationCommand } from "../../generated/prisma/client.js";
 import type { AuthServices } from "../auth/routes.js";
 import { AccessError } from "../users/service.js";
-import { openHandoff, isPaused } from "../handoffs/service.js";
-import { NoticeExpired, createScheduling, type CalendarDecision, type PendingBooking } from "./scheduling.js";
+import { alreadyForwarded, openHandoff, isPaused, pauseMatches } from "../handoffs/service.js";
+import { conversationWindowMs, whatsappOwner, NoticeExpired, createScheduling, type CalendarDecision, type PendingBooking } from "./scheduling.js";
 
 export const failureText="Não consegui concluir seu pedido agora. Vou deixar a conversa para a Dra. Luciana conferir.";
 export type Result = {action:"reply"|"ignore";text?:string;versionId?:string|null;handoff?:boolean;alert?:{id:string;number:string;text:string};deliveryId?:string;number?:string};
@@ -26,6 +26,7 @@ type Context={
   from:string;name?:string;text:string;batch:string[];revision:number;
   calendar:Awaited<ReturnType<typeof selection>>;
   history:{role:"user"|"assistant";content:string}[];
+  greeting?:string;
   confirmed:boolean;pending:PendingBooking|null;decision?:CalendarDecision;reason?:string;result:Result;
 };
 export const ignore=(runId:string)=>({operation:"ignore" as const,runId});
@@ -54,7 +55,7 @@ export function coordinator(database:Database,scheduling:ReturnType<typeof creat
   allowed:(s:Settings|null,from:string)=>boolean,pendingEcho:(key:string)=>Promise<boolean>){
   async function active(ctx:Context,sessionKey:string){
     const settings=await database.automationSettings.findUnique({where:{id:"clinic"}});
-    return settings?.revision===ctx.revision && allowed(settings,ctx.from) && !await pendingEcho(sessionKey);
+    return settings?.revision===ctx.revision && whatsappOwner(settings.identitySecret,ctx.from)===sessionKey && allowed(settings,ctx.from) && !await pendingEcho(sessionKey);
   }
   async function matches(ctx:Context){
     const c=await selection(database);
@@ -90,8 +91,8 @@ export function coordinator(database:Database,scheduling:ReturnType<typeof creat
       if(!await active(ctx,sessionKey)||await isPaused(database,ctx.from)){
         outcome="stale";ctx.result={action:"ignore"};ctx.pending=null;
       }else if(key.operation==="handoff"){
-        const opened=await openHandoff(tx,{from:ctx.from,name:ctx.name,reason:ctx.reason!},origin);
-        ctx.result=opened?{...ctx.result,action:"reply",handoff:true,...opened}:{action:"ignore"};
+        const opened=await openHandoff(tx,{from:ctx.from,name:ctx.name,reason:ctx.reason!,text:ctx.text},origin);
+        ctx.result=opened?.repeated ? {action:"reply",text:alreadyForwarded} : opened?{...ctx.result,action:"reply",handoff:true,...opened}:{action:"ignore"};
         ctx.pending=null;
       }else if(!await matches(ctx))stale();
       else try{
@@ -116,7 +117,7 @@ export function coordinator(database:Database,scheduling:ReturnType<typeof creat
           outcome="conflict";ctx.result.text=e.message;
         }else{
           outcome="handoff";ctx.reason="A doutora precisa conferir a operação da agenda";
-          ctx.result.text=failureText;
+          ctx.result.text=e instanceof AccessError && e.statusCode===409 && e.message.includes("vinculada") ? "Não encontrei uma consulta vinculada a esta conversa. Vou pedir à doutora que confira." : failureText;
         }
       }
       const saved=await tx.automationMessage.updateMany({where:{id:key.runId,state:"planned"},data:{state:"executed"}});
@@ -139,7 +140,7 @@ export function coordinator(database:Database,scheduling:ReturnType<typeof creat
       if(await pendingEcho(job.sessionKey))return ignore(key.runId);
       const paused=await isPaused(database,ctx.from);
       const ok=await active(ctx,job.sessionKey)&&
-        (ctx.result.action==="ignore"||Boolean(ctx.result.handoff)===paused);
+        (ctx.result.action==="ignore"||await pauseMatches(database,ctx.from,Boolean(ctx.result.handoff)));
       if(ok&&c.outcome==="handoff"){
         await tx.automationMessage.update({where:{id:key.runId},data:{state:"planned"}});
         return ref(await tx.automationCommand.update({where:{runId:key.runId},data:{
@@ -151,14 +152,15 @@ export function coordinator(database:Database,scheduling:ReturnType<typeof creat
         ctx.pending=null;ctx.result={action:"reply",text:"A agenda mudou. Vamos consultar os horários novamente."};
       }
       const result=ok?ctx.result:{action:"ignore" as const};
+      if(ctx.greeting && result.text && !result.handoff) result.text=ctx.greeting+result.text;
       const ready=result.action==="reply"||!!result.alert;
       const updated=await tx.automationMessage.updateMany({where:{id:key.runId,state:"executed"},data:{
         state:ready?"ready":"ignored",result:json({...result,number:ctx.from,deliveryId:key.runId})
       }});
       if(!updated.count)return ignore(key.runId);
       if(ok){
-        const history=paused?[]:result.text?[...ctx.history,{role:"user",content:ctx.text},{role:"assistant",content:result.text}].slice(-12):ctx.history;
-        const data={history:json(history),pending:!paused&&ctx.pending?json(ctx.pending):Prisma.DbNull,expiresAt:new Date(Date.now()+86400000)};
+        const history=result.text?[...ctx.history,{role:"user",content:ctx.text},{role:"assistant",content:result.text}].slice(-12):ctx.history;
+        const data={history:json(history),pending:!paused&&ctx.pending?json(ctx.pending):Prisma.DbNull,expiresAt:new Date(Date.now()+conversationWindowMs)};
         await tx.automationSession.upsert({where:{key:job.sessionKey},create:{key:job.sessionKey,...data},update:data});
       }
       await tx.automationCommand.update({where:{runId:key.runId},data:{outcome:stale?"stale":c.outcome,context:json({batch:ctx.batch,versionId:ctx.result.versionId,calendar:ctx.calendar,revision:ctx.revision}),revision:{increment:1}}});

@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeedback } from "@/components/ui/feedback";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
@@ -10,10 +12,11 @@ import { useMobile } from "@/lib/use-mobile";
 import { AppCard } from "@/components/app/app-card";
 import { ChatBubble } from "@/components/app/chat-bubble";
 import { ChatComposer } from "@/components/app/chat-composer";
-import { HandoffNote } from "@/components/simulator/handoff-note";
+import { SimulationNotice } from "@/components/simulator/simulation-notice";
 import { Button } from "@/components/ui/button";
 import type { Simulation, SimulationResponse, SimulationsResponse } from "@dra/contracts";
-import { apiRequest, ApiError } from "@/lib/api";
+import { useSimulationChat } from "@/components/simulator/use-simulation-chat";
+import { apiRequest } from "@/lib/api";
 import { useAiStatus } from "@/lib/openai-usage";
 import { cn } from "@/lib/utils";
 import { confirmDiscard, useUnsavedChanges } from "@/lib/unsaved-changes";
@@ -39,18 +42,27 @@ export function SimulatorWorkspace({ embedded = false, adjustmentSlot = null }: 
   const aiStatus = useAiStatus();
   const status = aiStatus.status ?? null;
   const [list, setList] = useState<Simulation[]>(() => cachedSimulations ?? []);
-  const [conversation, setConversation] = useState<Simulation | null>(null);
-  const [text, setText] = useState("");
   const [simulationsLoading, setSimulationsLoading] = useState(() => cachedSimulations === null);
   const [acting, setActing] = useState(false);
-  const busy = acting || simulationsLoading || aiStatus.loading;
-  const [error, setError] = useState("");
-  const [conflict, setConflict] = useState(false);
+  const blocked = acting || simulationsLoading || aiStatus.loading;
+  function remember(saved: Simulation) {
+    const preview = { ...saved, messages: saved.messages.slice(0, 1) };
+    const items = [preview, ...(cachedSimulations ?? []).filter(item => item.id !== saved.id)];
+    cachedSimulations = items;
+    setList(items);
+  }
+  const [error, setError] = useFeedback("error");
   const [showControls, setShowControls] = useState(false);
-  const pending = useRef<{ text: string; id: string } | null>(null);
+  const { conversation, setConversation, text, setText, sending, conflict, send } = useSimulationChat(setError, remember);
+  const busy = blocked || sending;
   const messageField = useRef<HTMLInputElement>(null);
+  const mobileLog = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const log = mobileLog.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [conversation?.id, conversation?.messages.length, mobile]);
   const aiAvailable = Boolean(status?.available);
-  useUnsavedChanges(Boolean(text.trim()) || acting && Boolean(conversation), () => setText(""));
+  useUnsavedChanges(Boolean(text.trim()) || (acting || sending) && Boolean(conversation), () => setText(""));
   const applySimulations = useCallback((simulations: SimulationsResponse) => {
     cachedSimulations = simulations.items;
     setList(simulations.items);
@@ -60,15 +72,15 @@ export function SimulatorWorkspace({ embedded = false, adjustmentSlot = null }: 
     let alive = true;
     fetchSimulations().then(data => { if (alive) applySimulations(data); }).catch((e: Error) => { if (alive) setError(e.message); }).finally(() => { if (alive) setSimulationsLoading(false); });
     return () => { alive = false; };
-  }, [applySimulations]);
+  }, [applySimulations, setError]);
 
   async function create() {
     if (!aiAvailable || !confirmDiscard(Boolean(text.trim()) || adjustmentDirty)) return;
     setActing(true); setError("");
     try {
       const result = await apiRequest<SimulationResponse>("/simulations", { method: "POST", body: JSON.stringify({ mode: "openai", versionId: null }) });
-      setConversation(result.simulation); setAdjusting(null); setShowControls(false); setText(""); setConflict(false); pending.current = null;
-      await load(); messageField.current?.focus();
+      setConversation(result.simulation); setAdjusting(null); setShowControls(false);
+      remember(result.simulation); messageField.current?.focus();
     } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível criar a conversa."); }
     finally { setActing(false); }
   }
@@ -78,21 +90,11 @@ export function SimulatorWorkspace({ embedded = false, adjustmentSlot = null }: 
     setActing(true); setError("");
     try {
       setConversation((await apiRequest<SimulationResponse>(`/simulations/${id}`)).simulation);
-      setAdjusting(null); setShowControls(false); setText(""); setConflict(false); pending.current = null;
+      setAdjusting(null); setShowControls(false);
     } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível abrir."); }
     finally { setActing(false); }
   }
 
-  async function send() {
-    if (!conversation || !text.trim() || busy || conflict) return;
-    setActing(true); setError("");
-    if (!pending.current || pending.current.text !== text) pending.current = { text, id: crypto.randomUUID() };
-    try {
-      const result = await apiRequest<SimulationResponse>(`/simulations/${conversation.id}/messages`, { method: "POST", body: JSON.stringify({ content: text, revision: conversation.revision, requestId: pending.current.id }) });
-      setConversation(result.simulation); setText(""); pending.current = null; await load();
-    } catch (e) { if (e instanceof ApiError && e.status === 409) setConflict(true); setError(e instanceof Error ? e.message : "Não foi possível responder."); }
-    finally { setActing(false); window.setTimeout(() => messageField.current?.focus(), 0); }
-  }
 
   async function remove(id: string) {
     if (!confirmDiscard(Boolean(text.trim()) || adjustmentDirty) || !window.confirm("Excluir esta conversa de teste?")) return;
@@ -100,7 +102,7 @@ export function SimulatorWorkspace({ embedded = false, adjustmentSlot = null }: 
     try {
       await apiRequest(`/simulations/${id}`, { method: "DELETE", body: "{}" });
       if (conversation?.id === id) { setConversation(null); setAdjusting(null); setShowControls(true); setText(""); }
-      await load();
+      applySimulations({ items: list.filter(item => item.id !== id) });
     } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível excluir."); }
     finally { setActing(false); }
   }
@@ -129,7 +131,7 @@ export function SimulatorWorkspace({ embedded = false, adjustmentSlot = null }: 
       <div className="flex min-w-0 items-center gap-2"><Image src="/brand/simbolo-colorido.png" width={32} height={38} alt="" className="h-9 w-8 shrink-0 object-contain" /><h2 className="text-base font-bold">{desktopPage ? "Conversa de teste" : "Simulador"}</h2><InfoHint label="Sobre o simulador">{status && !aiAvailable ? "Configure a IA nas integrações para iniciar." : "Converse como um paciente. Usa créditos da IA."}</InfoHint></div>
       <div className="flex shrink-0 items-center gap-2"><Button variant="secondary" size="icon" aria-label="Nova conversa" disabled={busy || !aiAvailable} onClick={() => void create()}><Plus /></Button>{!desktopPage && <Button variant="ghost" size="icon" aria-label="Opções e histórico do simulador" aria-expanded={showControls} aria-controls="embedded-simulator-options" onClick={() => setShowControls(value => !value)}><MoreHorizontal /></Button>}</div>
     </header>}
-    <p className="border-t border-line bg-gold-50 px-5 py-2.5 text-xs font-semibold text-gold-700">{BOT_ADJUST_HINT}</p>
+    <p className="border-t border-line bg-gold-50 px-5 py-2.5 text-xs font-semibold text-gold-700">{status?.simulationCalendar ? "Confirmar uma operação altera o Google Agenda. Apagar a conversa mantém os agendamentos." : BOT_ADJUST_HINT}</p>
     {showControls && !desktopPage && <section id="embedded-simulator-options" aria-label="Opções do simulador" className="grid gap-4 border-t border-line bg-white p-5">
       <p className="text-xs text-ink-soft">As conversas usam o conteúdo salvo atual e a IA configurada. Use dados fictícios; nada é enviado ao WhatsApp.</p>
       <Button disabled={busy || !aiAvailable} onClick={() => void create()}>Iniciar conversa</Button>
@@ -138,11 +140,11 @@ export function SimulatorWorkspace({ embedded = false, adjustmentSlot = null }: 
     {(error || aiStatus.error) && <div role="alert" className="border-t border-line bg-white px-5 py-3 text-sm text-danger-700"><p>{error || aiStatus.error}</p><Button variant="ghost" disabled={busy} onClick={() => { setActing(true); Promise.all([aiStatus.refresh(), load()]).then(() => setError("")).catch((e: Error) => setError(e.message)).finally(() => setActing(false)); }}>Atualizar dados</Button>{conflict && conversation && <Button variant="secondary" disabled={busy} onClick={() => void open(conversation.id)}>Reabrir conversa atual</Button>}</div>}
     {mobile && !embedded ? <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-chat">
-        <div role="log" aria-label="Mensagens da simulação" aria-live="polite" className="min-h-0 flex-1 space-y-3 overflow-auto p-4">
-          {conversation ? <><p className="text-center text-[10px] text-ink-soft">{conversation.versionId ? "Versão salva" : "Cópia do conteúdo ao iniciar"} · Somente teste</p>{conversation.messages.length ? conversation.messages.map((message, index) => <div key={index}><ChatBubble role={message.role === "user" ? "patient" : "assistant"} selected={adjusting === index} onSelect={message.role === "assistant" && !busy ? () => selectMessage(index) : undefined}>{message.content}</ChatBubble><HandoffNote message={message} />{Boolean(message.sources?.length) && <details className="mt-1 text-[10px] text-ink-soft"><summary>Conteúdos fornecidos como contexto</summary>{message.sources?.map(source => <p key={source.id}>{source.title}</p>)}</details>}</div>) : <p className="py-12 text-center text-sm text-ink-soft">Escreva uma pergunta fictícia para começar.</p>}</> : <div className="flex min-h-[360px] flex-col items-center justify-center gap-4 text-center"><p className="max-w-sm text-sm text-ink-soft">{status && !aiAvailable ? "Configure a conexão com a OpenAI em Integrações para iniciar." : "Inicie uma conversa de teste com a IA usando o conteúdo salvo no painel."}</p><Button disabled={busy || !aiAvailable} onClick={() => void create()}>Iniciar conversa</Button><Button variant="ghost" onClick={() => setShowControls(true)}>Opções e histórico</Button></div>}
+        <div ref={mobileLog} role="log" aria-label="Mensagens da simulação" aria-live="polite" className="min-h-0 flex-1 space-y-3 overflow-auto p-4">
+          {conversation ? <><p className="text-center text-[10px] text-ink-soft">Hoje</p>{conversation.messages.length ? conversation.messages.map((message, index) => <div key={index}><ChatBubble role={message.role === "user" ? "patient" : "assistant"} selected={adjusting === index} onSelect={message.role === "assistant" && !busy ? () => selectMessage(index) : undefined}>{message.content}</ChatBubble><SimulationNotice message={message} />{Boolean(message.sources?.length) && <details className="mt-1 text-[10px] text-ink-soft"><summary>Conteúdos fornecidos como contexto</summary>{message.sources?.map(source => <p key={source.id}>{source.title}</p>)}</details>}</div>) : <p className="py-12 text-center text-sm text-ink-soft">Escreva uma mensagem para começar.</p>}</> : <div className="flex min-h-[360px] flex-col items-center justify-center gap-4 text-center"><p className="max-w-sm text-sm text-ink-soft">{status && !aiAvailable ? "Configure a conexão com a OpenAI em Integrações para iniciar." : "Inicie uma conversa com a assistente."}</p><Button disabled={busy || !aiAvailable} onClick={() => void create()}>Iniciar conversa</Button><Button variant="ghost" onClick={() => setShowControls(true)}>Opções e histórico</Button></div>}
         </div>
-        <ChatComposer value={text} onValueChange={setText} onSend={() => void send()} busy={busy} disabled={!conversation || conflict || conversation.messages.length >= 40} />
-        {conversation && <p className="bg-ivory px-4 pb-2 text-[10px] text-ink-soft">{conversation.messages.length / 2}/20 perguntas · {text.length}/2000 caracteres</p>}
+        <ChatComposer value={text} onValueChange={setText} onSend={() => void send()} busy={busy} disabled={!conversation || conflict || blocked} />
+        {conversation && <p className="bg-ivory px-4 pb-2 text-[10px] text-ink-soft">{text.length}/4000 caracteres</p>}
       </div>
       {adjusting !== null && conversation && <BehaviorAdjustment compact key={`${conversation.id}:${adjusting}`} conversation={conversation} messageIndex={adjusting} dirty={adjustmentDirty} available={aiAvailable} onClose={() => setAdjusting(null)} onApplied={() => {}} onDirtyChange={setAdjustmentDirty} />}
     </div> : <div className="min-w-0">
@@ -152,7 +154,7 @@ export function SimulatorWorkspace({ embedded = false, adjustmentSlot = null }: 
           aiAvailable={aiAvailable}
           statusLoaded={Boolean(status)}
           busy={busy}
-          conflict={conflict}
+          conflict={conflict || blocked}
           text={text}
           adjusting={adjusting}
           onTextChange={setText}
@@ -176,7 +178,7 @@ export function SimulatorWorkspace({ embedded = false, adjustmentSlot = null }: 
     <div className="min-w-0 xl:col-start-1 xl:flex xl:items-start xl:gap-5">
       <section className="min-w-0 xl:flex-1" aria-label="Seus testes"><AppCard className="block p-4 md:p-5">
         <h2 className="text-lg font-bold">Seus testes</h2>
-        <p className="mt-1 mb-4 text-xs text-ink-soft">Somente você vê estas conversas. Até 50 testes; exclua os que não precisar.</p>
+        <p className="mt-1 mb-4 text-xs text-ink-soft">Somente você vê estas conversas.</p>
         {list.length ? <TestList className="max-h-[520px]" items={list} selectedId={conversation?.id} busy={busy} onOpen={id => void open(id)} onRemove={id => void remove(id)} /> : <p className="py-4 text-sm text-ink-soft">{busy ? "Consultando testes…" : "Nenhuma conversa de teste."}</p>}
         <Link href="/configuracoes/integracoes" className="mt-4 inline-flex min-h-11 items-center text-xs font-bold text-gold-700 md:min-h-0">Ver conexão da IA</Link>
       </AppCard></section>

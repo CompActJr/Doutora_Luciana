@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeedback } from "@/components/ui/feedback";
+
 import { useEffect, useState } from "react";
 import { Pencil } from "lucide-react";
 import type { AssistantBehaviorRule, BehaviorRulesResponse, BehaviorRuleResponse } from "@dra/contracts";
@@ -12,8 +14,8 @@ import { BehaviorRuleEditor, getCachedBehaviorRules, setCachedBehaviorRules, ups
 export function BehaviorRules({ compact = false }: { compact?: boolean }) {
   const [items, setItems] = useState<AssistantBehaviorRule[]>(() => getCachedBehaviorRules() ?? []);
   const [busy, setBusy] = useState(() => getCachedBehaviorRules() === null);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useFeedback("error");
+  const [notice, setNotice] = useFeedback("success");
   const [editing, setEditing] = useState<AssistantBehaviorRule | "new" | null>(null);
   const [dirty, setDirty] = useState(false);
   useEffect(() => {
@@ -22,7 +24,7 @@ export function BehaviorRules({ compact = false }: { compact?: boolean }) {
       if (!controller.signal.aborted) { setCachedBehaviorRules(items); setItems(items); }
     }).catch((e: Error) => { if (!controller.signal.aborted) setError(e.message); }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, []);
+  }, [setError]);
   async function reload() {
     if (!confirmDiscard(dirty)) return;
     setEditing(null); setBusy(true); setError(""); setNotice("");
@@ -45,7 +47,7 @@ export function BehaviorRules({ compact = false }: { compact?: boolean }) {
   const Wrapper = compact ? "div" : AppCard;
   return <Wrapper className={compact ? "min-w-0" : "mt-6 mb-24 md:mb-0"} role="region" aria-label="Regras de comportamento" aria-busy={busy}>
     <header className="mb-3 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-sm font-bold text-navy-900">Regras de comportamento</h2><p className="text-xs text-ink-soft">Correções pontuais, cadastradas aqui ou ao ajustar uma resposta no simulador. Cada uma pode ser desativada sem mexer no texto acima.</p></div><Button variant="ghost" size="sm" disabled={busy || dirty} onClick={() => void reload()}>Atualizar regras</Button></header>
-    <p className="mb-3 text-xs text-ink-soft">Regras habilitadas valem ao salvar, para a assistente e para novos testes. O WhatsApp ainda não está ligado.</p>
+    <p className="mb-3 text-xs text-ink-soft">Regras habilitadas valem na próxima resposta da assistente, inclusive no simulador.</p>
     {error && <p role="alert" className="mb-3 text-sm text-danger-700">{error}</p>}
     {notice && <p role="status" className="mb-3 text-sm text-success-700">{notice}</p>}
     {busy && <p role="status">Carregando…</p>}

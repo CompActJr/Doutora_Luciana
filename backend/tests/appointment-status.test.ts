@@ -5,6 +5,17 @@ import { publicAppointment, createGoogleCalendarProvider, type GoogleEvent } fro
 
 const timing = { start: { dateTime: "2020-01-06T12:00:00Z", timeZone: "America/Sao_Paulo" }, end: { dateTime: "2020-01-06T13:00:00Z", timeZone: "America/Sao_Paulo" } };
 const now = new Date("2020-01-07T12:00:00Z");
+
+test("HML-02 reagendamento só remove situação que existe", () => {
+  const moved = { start: { dateTime: "2020-01-06T14:00:00Z" }, end: { dateTime: "2020-01-06T15:00:00Z" } };
+  for (const recurringEventId of [undefined, "serie"]) {
+    const source = { ...event(), recurringEventId };
+    for (const extendedProperties of [undefined, { private: { extra: "preservar" } }]) {
+      assert.deepEqual(appointmentStatusPatch({ ...source, extendedProperties }, null, moved), {});
+    }
+    assert.deepEqual(appointmentStatusPatch(source, null, moved), { extendedProperties: { private: { [appointmentStateKey]: null } } });
+  }
+});
 const event = (status: "waiting" | "confirmed" | "cancelled" | "no_show" = "confirmed"): GoogleEvent => ({ id: "testinstance", etag: '"v1"', ...timing, extendedProperties: { private: { draPayloadHash: "preserve", [appointmentStateKey]: appointmentState("testinstance", status, timing, now) } } });
 
 test("situação administrativa não deriva de evento confirmado, convite aceito ou tempo passado", () => {

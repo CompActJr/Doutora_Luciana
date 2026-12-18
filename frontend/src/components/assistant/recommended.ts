@@ -11,12 +11,11 @@ export const recommended: AssistantSettingsInput = {
     "Pede para falar com a doutora ou com uma pessoa",
     "Relata dor, sangramento, inchaço ou outra urgência",
     "Tem dúvida sobre o próprio tratamento, exame ou remédio",
-    "Quer marcar consulta e já informou nome, motivo e melhor período",
-    "Quer confirmar, remarcar ou cancelar uma consulta",
+    "Pede ajuda da doutora para resolver um agendamento que não conseguiu concluir",
     "Reclama do atendimento ou demonstra irritação",
   ],
   handoffMessage: "Vou deixar sua mensagem para a Dra. Luciana. Ela responde por aqui assim que puder.",
-  schedulingInstructions: "Sem uma proposta da agenda, não informe horários livres nem confirme consultas.\nPergunte o nome, o motivo da consulta e o melhor dia e período.\nSe já tiver esses dados e o paciente não escolheu um horário oferecido pela agenda, passe a conversa para a Dra. Luciana.",
+  schedulingInstructions: "Atenda também quem ainda não é paciente. Com agendamento automático, consulte as vagas conforme a preferência ou ofereça os próximos horários livres. Confira a disponibilidade antes de pedir o nome. Só confirme a alteração depois da confirmação do paciente e da gravação na agenda.\nQuando o agendamento automático estiver desligado, ofereça encaminhar o pedido à doutora.",
 };
 // Marcas deixadas pelos textos de demonstração, que não devem chegar ao paciente.
 export const looksLikeExample = (text: string) => /\bEXEMPLO\b|exemplo para revisão/.test(text.replace("Exemplo para revisão", "exemplo para revisão"));

@@ -31,7 +31,7 @@ export async function runBehaviorRuleChecks({ page, database, root, pass }) {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByLabel("O que deve mudar?", { exact: true }).fill("Não informar preços. Encaminhar orçamento para avaliação fictícia.");
   await page.getByRole("button", { name: "Salvar ajuste", exact: true }).click();
-  await page.getByRole("status").filter({ hasText: "Regra salva e em uso. Inicie outra conversa" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "Regra salva e em uso. Teste na próxima mensagem" }).waitFor();
   const stored = await database.assistantBehaviorRule.findFirstOrThrow();
   assert.equal(stored.origin, "simulator"); assert.equal(stored.sourceMessageIndex, 1);
   assert.equal(await database.simulationAdjustment.count(), 0);
@@ -49,7 +49,7 @@ export async function runBehaviorRuleChecks({ page, database, root, pass }) {
   await rules.getByRole("button", { name: "Editar regra", exact: true }).click();
   await page.getByLabel("Regra de comportamento", { exact: true }).fill("Não informar preços ou estimativas pelo chat fictício.");
   await page.getByRole("button", { name: "Salvar regra", exact: true }).click();
-  await page.getByRole("status").filter({ hasText: "Regra salva e em uso. Inicie outra conversa" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "Regra salva e em uso. Teste na próxima mensagem" }).waitFor();
   assert.equal((await database.assistantBehaviorRule.findUniqueOrThrow({ where: { id: stored.id } })).revision, 2);
   await page.getByRole("button", { name: "Fechar edição" }).click();
   await rules.getByRole("button", { name: "Desativar regra", exact: true }).click();

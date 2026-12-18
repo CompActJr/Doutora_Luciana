@@ -3,7 +3,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import Image from "next/image";
 import type { Simulation } from "@dra/contracts";
-import { HandoffNote } from "@/components/simulator/handoff-note";
+import { SimulationNotice } from "@/components/simulator/simulation-notice";
 import { Button } from "@/components/ui/button";
 
 type WhatsappIphoneSimulatorProps = {
@@ -52,7 +52,7 @@ export function WhatsappIphoneSimulator({
     if (el) el.scrollTop = el.scrollHeight;
   }, [messageCount, busy]);
 
-  const inputDisabled = !conversation || conflict || busy || messageCount >= 40;
+  const inputDisabled = !conversation || conflict;
   const hasText = text.trim().length > 0;
   const clockLabel = formatShortTime(conversation?.updatedAt);
 
@@ -141,15 +141,10 @@ export function WhatsappIphoneSimulator({
             <div ref={scrollRef} role="log" aria-label="Mensagens da simulação" aria-live="polite" className="wa-chat-body">
               <div className="wa-center-pill">
                 <span className="wa-date-pill">
-                  {conversation ? (conversation.versionId ? "Versão salva · Somente teste" : "Hoje · Somente teste") : "Hoje"}
+                  Hoje
                 </span>
               </div>
 
-              <div className="wa-center-pill">
-                <p className="wa-notice-pill">
-                  Simulação com IA da clínica. Use dados fictícios; nada é enviado ao WhatsApp.
-                </p>
-              </div>
 
               {conversation ? (
                 conversation.messages.length ? (
@@ -202,7 +197,7 @@ export function WhatsappIphoneSimulator({
                             )}
                           </div>
 
-                          <HandoffNote message={message} />
+                          <SimulationNotice message={message} />
                           {Boolean(message.sources?.length) && (
                             <details className="wa-sources">
                               <summary>Conteúdos fornecidos como contexto</summary>
@@ -217,7 +212,7 @@ export function WhatsappIphoneSimulator({
                   </div>
                 ) : (
                   <div className="wa-empty-in-chat">
-                    <p>Escreva uma pergunta fictícia abaixo para começar.</p>
+                    <p>Escreva uma mensagem para começar.</p>
                   </div>
                 )
               ) : (
@@ -225,7 +220,7 @@ export function WhatsappIphoneSimulator({
                   <p>
                     {statusLoaded && !aiAvailable
                       ? "Configure a conexão com a OpenAI em Integrações para testar o atendimento."
-                      : "Inicie uma conversa de teste com a IA usando o conteúdo salvo no painel."}
+                      : "Inicie uma conversa com a assistente."}
                   </p>
                   <Button disabled={busy || !aiAvailable} onClick={onCreate}>
                     Iniciar conversa
@@ -271,7 +266,7 @@ export function WhatsappIphoneSimulator({
                     aria-label="Mensagem de teste"
                     className="wa-input"
                     value={text}
-                    maxLength={2000}
+                    maxLength={4000}
                     disabled={inputDisabled}
                     onChange={(event) => onTextChange(event.target.value)}
                     onCompositionStart={() => {
@@ -299,7 +294,7 @@ export function WhatsappIphoneSimulator({
 
                 <button
                   type="submit"
-                  aria-label={busy ? "Enviando mensagem" : "Enviar mensagem"}
+                  aria-label="Enviar mensagem"
                   disabled={inputDisabled || !hasText}
                   className={hasText ? "wa-send-btn is-visible" : "wa-send-btn"}
                 >
@@ -311,7 +306,7 @@ export function WhatsappIphoneSimulator({
 
               {conversation && (
                 <p className="wa-composer-meta">
-                  {conversation.messages.length / 2}/20 perguntas · {text.length}/2000 caracteres
+                  {text.length}/4000 caracteres
                 </p>
               )}
 

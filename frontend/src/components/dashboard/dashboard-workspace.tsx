@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeedback } from "@/components/ui/feedback";
+
 import Link from "next/link";
 import { useState } from "react";
 import { ArrowUpRight, RotateCw } from "lucide-react";
@@ -17,7 +19,7 @@ import { DashboardCalendar } from "./dashboard-calendar";
 
 export function DashboardWorkspace() {
   const { status: calendar, error: calendarError, reload } = useCalendarStatus();
-  const [error, setError] = useState("");
+  const [error, setError] = useFeedback("error");
   const [refresh, setRefresh] = useState(0);
   const [connecting, setConnecting] = useState(false);
   const [adjustmentSlot, setAdjustmentSlot] = useState<HTMLDivElement | null>(null);

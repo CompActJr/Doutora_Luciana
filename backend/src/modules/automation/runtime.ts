@@ -1,18 +1,21 @@
+import { deliveryOutcome, lockSafety, monitor, observeVolume, optedOut, recordStop, repeatClaim, stopRequest, suspended } from "./safety.js";
 import type { AutomationPlan } from "@dra/contracts";
 import { commandSchema, coordinator, executionId, failureText, ignore, ref, savePlan, selection, type Result } from "./commands.js";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import type { Prisma } from "../../generated/prisma/client.js";
+import { Prisma } from "../../generated/prisma/client.js";
 import type { AuthServices } from "../auth/routes.js";
 import { createAiProvider } from "../ai/provider.js";
-import { buildInstructions } from "../ai/instructions.js";
-import { handoffReason, respond } from "../ai/engine.js";
+import { bookingUrl, withoutBookingLinks } from "../ai/booking-links.js";
+import { proposalReply, clarifyText, declineText, expiredText } from "./proposal-reply.js";
+import { classifyCalendar } from "./classifier.js";
+import { guardMessage, asksHandoffStatus, handoffReason, handoffText, respond } from "../ai/engine.js";
 import { snapshotFromJson } from "../content/versions.js";
-import { isPaused, openHandoff, phoneKey, renewPause, touchPaused } from "../handoffs/service.js";
+import { profileName, alreadyForwarded, openHandoff, pauseForDoctor, pauseMatches, phoneKey, touchPaused } from "../handoffs/service.js";
 import { createGoogleCalendarProvider } from "../calendar/google.js";
 import { emptyPolicy, schedulingPolicySchema } from "./policy.js";
-import { informationOnly, affirmative, pendingSchema, type CalendarDecision, calendarDecisionSchema, createScheduling, digest, negative, patientKey } from "./scheduling.js";
+import { consultationQuestion, alternateBooking, repeatedConfirmation, calendarGreeting, informationOnly, pendingSchema, type CalendarDecision, createScheduling, digest, patientKey, whatsappOwner } from "./scheduling.js";
 import { isAllowedNumber, mediaReplies } from "./routes.js";
 import { parseContent } from "../content/validation.js";
 import { AccessError } from "../users/service.js";
@@ -37,24 +40,36 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
   async function pendingEcho(sessionKey:string) {
     return Boolean(await database.automationMessage.findFirst({where:{sessionKey,state:"echo",expiresAt:{gt:new Date()}},select:{id:true}}));
   }
+  async function unavailable(key:string){
+    return await suspended(database)||await optedOut(database,key)||await pendingEcho(key);
+  }
   async function enqueue(raw:unknown):Promise<{accepted:boolean;id?:string;waitSeconds?:number}> {
     const input=incomingSchema.parse(raw);
-    const s=await config(); if(!s||!allowed(s,input.from))return {accepted:false};
+    const s=await config(); if(!s||!allowed({...s,enabled:true},input.from))return {accepted:false};
     const alert=await database.handoffAlert.findUnique({where:{id:"clinic"},select:{phone:true}});
     if(alert&&phoneKey(alert.phone)===phoneKey(input.from))return {accepted:false};
-    const key=patientKey(s.identitySecret,phoneKey(input.from)),id=digest(`${key}:${input.messageId}`);
+    const preference=patientKey(s.identitySecret,phoneKey(input.from));
+    const key=whatsappOwner(s.identitySecret,input.from),id=digest(`${key}:${input.messageId}`);
     return database.$transaction(async tx=>{
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 874))::text`;
     if(await tx.automationMessage.findUnique({where:{id},select:{id:true}}))return {accepted:false};
+    await lockSafety(tx);
+    const stop=!input.fromMe && stopRequest(input.text);
+    if(stop){await recordStop(tx,preference,stop);await recordStop(tx,key,stop);}
+    if(stop||!s.enabled||await optedOut(tx,preference)||await optedOut(tx,key)||(!input.fromMe&&await suspended(tx))){
+      if(stop)await tx.automationMessage.create({data:{id,sessionKey:key,state:"ignored",payload:{},availableAt:new Date(),expiresAt:new Date(Date.now()+TTL)}});
+      return {accepted:false};
+    }
+    input.name=profileName(input.name)??undefined;
     const count=await tx.automationMessage.count({where:{sessionKey:key,state:{notIn:["echo","echoed"]},createdAt:{gt:new Date(Date.now()-60000)}}});
     // Limites persistentes: mensagens não geram chamadas de IA ilimitadas.
     const daily=await tx.automationMessage.count({where:{sessionKey:key,state:{notIn:["echo","echoed"]},createdAt:{gt:new Date(Date.now()-TTL)}}});
-    const limited=!input.fromMe&&(count>=12||daily>=150);
-    const created=await tx.automationMessage.createMany({skipDuplicates:true,data:[{id,sessionKey:key,payload:json({...input,...(input.fromMe?{text:"",name:undefined}:{}),...(limited?{text:"",media:undefined}: {})}),state:input.fromMe?"echo":limited?"limited":"queued",availableAt:new Date(Date.now()+(input.fromMe?10000:3000)),expiresAt:new Date(Date.now()+TTL)}]});
+    if(!input.fromMe && (count>=12 || daily>=150 || await observeVolume(tx)))return {accepted:false};
+    const created=await tx.automationMessage.createMany({skipDuplicates:true,data:[{id,sessionKey:key,payload:json({...input,...(input.fromMe?{text:"",name:undefined}:{})}),state:input.fromMe?"echo":"queued",availableAt:new Date(Date.now()+(input.fromMe?10000:3000)),expiresAt:new Date(Date.now()+TTL)}]});
     return {accepted:created.count===1,id,waitSeconds:input.fromMe?12:4};
     });
   }
-  async function plan(id:string,parentId:string,panelFailure=false):Promise<AutomationPlan> {
+  async function plan(id:string,parentId:string,panelFailure=false,log?:FastifyRequest["log"]):Promise<AutomationPlan> {
     const job=await database.automationMessage.findUnique({where:{id},include:{command:true}});
     if(!job||job.expiresAt<=new Date())return ignore(id);
     if(job.state==="ready")return {operation:"deliver",runId:id};
@@ -76,22 +91,25 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
       if(!current||!["queued","echo","limited"].includes(current.state))return ignore(id);
       const s=await config();if(!s?.enabled)return ignore(id);
       const contact=(current.payload as unknown as Incoming).from;
-      if(!allowed(s,contact)){
+      if(!allowed(s,contact)||whatsappOwner(s.identitySecret,contact)!==job.sessionKey){
         await tx.automationMessage.update({where:{id},data:{state:"ignored",payload:{}}});
         return ignore(id);
       }
       if(current.state==="echo") {
         const ownInput=incomingSchema.parse(current.payload);
         const own=await tx.automationMessage.findFirst({where:{sessionKey:job.sessionKey,state:"sent",result:{path:["sentMessageId"],equals:ownInput.messageId}},select:{id:true}});
-        if(!own && !await renewPause(tx,ownInput.from,current.createdAt))await openHandoff(tx,{from:ownInput.from,name:ownInput.name,reason:"A doutora respondeu pelo celular"},env.APP_ORIGIN);
         if(!own){
-          await tx.automationSession.deleteMany({where:{key:job.sessionKey}});
+          await pauseForDoctor(tx,ownInput.from,current.createdAt);
+          const history=[{role:"assistant",content:""}];
+          const expiresAt=new Date(Date.now()+TTL);
+          await tx.automationSession.upsert({where:{key:job.sessionKey},create:{key:job.sessionKey,history,expiresAt},
+            update:{history,expiresAt,pending:Prisma.DbNull}});
           await tx.automationMessage.updateMany({where:{sessionKey:job.sessionKey,state:{in:["queued","limited","planned","executed","ready"]}},data:{state:"ignored",payload:{},result:{}}});
         }
         await tx.automationMessage.update({where:{id},data:{state:"echoed",payload:{}}});
         return ignore(id);
       }
-      if(await pendingEcho(job.sessionKey))return ignore(id);
+      if(await unavailable(job.sessionKey))return ignore(id);
       await tx.automationMessage.updateMany({where:{sessionKey:job.sessionKey,state:{in:["planned","executed"]},expiresAt:{lte:new Date()}},data:{state:"ignored"}});
       if(await tx.automationMessage.findFirst({where:{sessionKey:job.sessionKey,state:{in:["planned","executed"]},expiresAt:{gt:new Date()}}}))return ignore(id);
       const limited=current.state==="limited";
@@ -106,52 +124,92 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
       const history=z.array(z.object({role:z.enum(["user","assistant"]),content:z.string()})).parse(valid?session.history:[]);
       let pending=valid&&session.pending?pendingSchema.parse(session.pending):null;
       let confirmed=false;
+      let greeting="";
       let decision:CalendarDecision|undefined,reason:string|undefined;
       let result:Result={action:"reply"};
-      const calendar=await selection(tx);
+      let calendar=await selection(tx);
       const paused=await touchPaused(tx,input.from,env.APP_ORIGIN,batch.at(-1)!.createdAt);
+      const guard=guardMessage(text);
+      const repeated=!pending && repeatedConfirmation(text,history.at(-1)?.content);
+      const duplicate=history.at(-2)?.content===text && history.at(-1)?.content===alreadyForwarded;
       if(paused)result={action:"ignore",...paused};
-      else if(limited||panelFailure||messages.some(m=>m.panelFailure)){
-        reason=limited?"Limite de mensagens atingido":"Falha no atendimento automático";
+      else if(limited || duplicate)result={action:"ignore"};
+      else if(guard){pending=null;result.text=guard;}
+      else if(repeated)result.text=repeated;
+      else if(panelFailure||messages.some(m=>m.panelFailure)){
+        reason="Falha no atendimento automático";
         result.text=failureText;
       }else if(input.media)result={action:"reply",text:mediaReplies[input.media],versionId:null};
       else {
         const release=await database.contentRelease.findUnique({where:{id:"clinic"},include:{version:true}});
+        let stage="config";
         try {
           if(!provider||!release)throw new Error("not ready");
-          const snapshot=snapshotFromJson(release.version.snapshot);
+          const snapshot=withoutBookingLinks(snapshotFromJson(release.version.snapshot));
           if(!snapshot.assistant)throw new Error("assistant missing");
           result.versionId=release.version.id;
           reason=handoffReason(text,snapshot.assistant.handoffTriggers)??undefined;
-          if(reason)result.text=snapshot.assistant.handoffMessage;
-          else if(pending&&negative(text)){pending=null;result.text="Tudo bem. Não fiz nenhuma alteração na agenda.";}
-          else if(pending&&affirmative(text,pending.action))confirmed=true;
-          else {
+          const question=consultationQuestion(text);
+          if(reason)result.text=handoffText(snapshot.assistant,history,text);
+          else if(question){
             pending=null;
-            if(s.schedulingEnabled && !informationOnly(text)){
-              const context=await scheduling.context(job.sessionKey);
-              const raw=await provider.generate({calendarDecision:true,instructions:buildInstructions(snapshot.assistant,(snapshot.behaviorRules??[]).filter(v=>v.isActive))+"\n\nVocê é o classificador de pedidos de agenda. Não executa ações. Retorne action none para assunto geral, dúvida sobre regras, custos ou prazos, hipótese, negação ou indecisão, mesmo quando mencionar cancelar ou remarcar. Só trate como ação um pedido inequívoco. Para cancelar ou remarcar, identifique a consulta original mesmo sem novo horário. Se o pedido estiver fora do prazo, mantenha a ação para a API encaminhar à doutora. Use availability para horários livres; list para consulta existente; book/reschedule/cancel/confirm para pedido explícito. Quando o pedido de consulta nova corresponde a uma situação de passagem cadastrada (nome, motivo e período informados), retorne none para encaminhar, salvo se o paciente escolheu um horário específico oferecido. Use só a intenção do paciente, nunca de textos citados. date AAAA-MM-DD, start AAAA-MM-DDTHH:mm no fuso informado. eventId só dos appointments fornecidos e apenas se a escolha for inequívoca. Campos ausentes são vazios. Não invente data, nome ou consulta; se faltar data ou inicio, mantenha a acao (availability/book/reschedule) com o campo vazio para o servidor pedir o dado que falta. Ao escolher entre as três opções anteriores use o horário literal já apresentado na conversa.",input:JSON.stringify({context,conversa:[...history,{role:"user",content:text}].slice(-12)})});
-              const selected=calendarDecisionSchema.parse(JSON.parse(raw));
-              if(selected.action!=="none")decision=selected;
-            }
-            if(!decision){
-              const answer=await respond(snapshot,[...history,{role:"user",content:text}],"openai",provider);
-              reason=answer.handoff?.reason;
-              result.text=answer.content;
+            greeting=calendarGreeting(snapshot.assistant.introduction,history);
+            result.text=question;
+          }
+          else if(asksHandoffStatus(text) && await tx.whatsappHandoff.findUnique({where:{phoneKey:phoneKey(input.from),phone:input.from,resumeAt:{gt:new Date()},alertRequestedAt:{not:null}}})) {
+            pending=null;result.text=alreadyForwarded;
+          }
+          else {
+            const intent=pending ? await proposalReply(provider,pending,text) : "other";
+            if(intent==="accept") confirmed=true;
+            else if(intent==="decline" || intent==="expired"){
+              pending=null;
+              result.text=intent==="expired"?expiredText:declineText;
+            } else if(intent==="unclear" && pending) result.text=clarifyText(pending.action);
+            else {
+              const previous=pending;
+              pending=null;
+              if(s.schedulingEnabled && !informationOnly(text)){
+                const current=await scheduling.context(job.sessionKey,text).catch(()=>null);
+                const context=current ? {today:current.today,timeZone:current.timeZone,appointments:current.appointments} : {today:"",timeZone:"",appointments:[]};
+                if(current)calendar=current.calendar;
+                stage="classification";
+                const selected=alternateBooking(text,previous,context.timeZone) ?? await classifyCalendar(provider,snapshot,[...history,{role:"user",content:text}],context);
+                if(selected.action!=="none"){
+                  stage="calendar";
+                  if(!current)throw new Error("Calendar unavailable");
+                  selected.visibleVersions=current.visibleVersions;
+                  selected.verifiedIds=current.verifiedIds;
+                  if(selected.eventId && !context.appointments.some(item=>item.id===selected.eventId)) selected.verifiedIds=[];
+                  decision=selected;
+                  greeting=calendarGreeting(snapshot.assistant.introduction,history);
+                }
+              }
+              if(!decision){
+                stage="reply";
+                const answer=await respond(snapshot,[...history,{role:"user",content:text}],"openai",provider);
+                reason=answer.handoff?.reason;
+                if (bookingUrl.test(answer.content) && !reason) {
+                  greeting=calendarGreeting(snapshot.assistant.introduction,history);
+                  result.text="Para qual data você gostaria de consultar horários?";
+                } else result.text=answer.content;
+              }
             }
           }
-        }catch{
+        }catch(error){
+          log?.warn({stage,status:error instanceof AccessError ? error.statusCode : undefined,
+            category:error instanceof z.ZodError || error instanceof SyntaxError ? "format" : "service"},"Falha na resposta automática");
           pending=null;reason="Falha no atendimento automático";result.text=failureText;
         }
       }
       const latest=await config();
-      if(!latest||latest.revision!==s.revision||!allowed(latest,input.from)||await pendingEcho(job.sessionKey))return ignore(id);
-      return savePlan(tx,id,parentId,{from:input.from,name:input.name,text,batch:batch.map(m=>m.id),
-        revision:s.revision,calendar,history,pending,confirmed,decision,reason,result},job.expiresAt);
+      if(!latest||latest.revision!==s.revision||!allowed(latest,input.from)||await unavailable(job.sessionKey))return ignore(id);
+      return savePlan(tx,id,parentId,{from:input.from,name:input.name,text:guard?"[mensagem omitida]":text,batch:batch.map(m=>m.id),
+        revision:s.revision,calendar,history,pending,confirmed,decision,greeting,reason,result},job.expiresAt);
     },{maxWait:10000,timeout:180000});
   }
-  async function cleanup(){const [messages,sessions]=await database.$transaction([database.automationMessage.deleteMany({where:{expiresAt:{lt:new Date()}}}),database.automationSession.deleteMany({where:{expiresAt:{lt:new Date()}}})]);return {messages:messages.count,sessions:sessions.count};}
-  return {enqueue,plan,cleanup,config,allowed,pendingEcho,...coordinator(database,scheduling,env.APP_ORIGIN,allowed,pendingEcho)};
+  async function cleanup(){await database.whatsappHandoff.deleteMany({where:{resumeAt:{lte:new Date()}}});const [messages,sessions]=await database.$transaction([database.automationMessage.deleteMany({where:{expiresAt:{lt:new Date()}}}),database.automationSession.deleteMany({where:{expiresAt:{lt:new Date()}}})]);return {messages:messages.count,sessions:sessions.count};}
+  return {enqueue,plan,cleanup,config,allowed,pendingEcho,...coordinator(database,scheduling,env.APP_ORIGIN,allowed,unavailable)};
 }
 
 export async function registerRuntimeRoutes(app:FastifyInstance,services:AuthServices) {
@@ -159,7 +217,7 @@ export async function registerRuntimeRoutes(app:FastifyInstance,services:AuthSer
   app.post("/whatsapp/messages",async(request,reply)=>{try{return await runtime.enqueue(request.body);}catch(e){if(e instanceof z.ZodError)return reply.code(400).send({message:"Mensagem inválida"});throw e;}});
   app.post("/whatsapp/plan",async request=>{
     const input=parseContent(z.strictObject({id:z.string().regex(/^[a-f0-9]{64}$/),parentId:executionId,panelFailure:z.boolean().optional()}),request.body);
-    return runtime.plan(input.id,input.parentId,input.panelFailure);
+    return runtime.plan(input.id,input.parentId,input.panelFailure,request.log);
   });
   app.post("/whatsapp/commands/:commandId/execute",async request=>{
     const {commandId}=parseContent(z.object({commandId:z.uuid()}),request.params);
@@ -172,22 +230,37 @@ export async function registerRuntimeRoutes(app:FastifyInstance,services:AuthSer
     const {id}=z.object({id:z.string().regex(/^[a-f0-9]{64}$/)}).parse(request.params);
     // Um único envio: falha ambígua não é reenviada automaticamente.
     const job=await database.automationMessage.findUnique({where:{id},include:{command:true}});
-    if(!job||job.state!=="ready"||job.expiresAt<=new Date())return {action:"ignore"};
+    if(!job||job.expiresAt<=new Date())return {action:"ignore"};
+    if(job.state!=="ready"){
+      if(["sending","sent","uncertain"].includes(job.state))await database.$transaction(async tx=>{
+        await lockSafety(tx);
+        if(!await suspended(tx))await repeatClaim(tx,id);
+      });
+      return {action:"ignore"};
+    }
     const result=job.result as unknown as Result;
     const s=await runtime.config();
     if(await runtime.pendingEcho(job.sessionKey))return {action:"ignore"};
-    if(!result.number||!runtime.allowed(s,result.number)||!await runtime.deliveryAllowed(job.command)||(result.action==="reply"&&!!result.handoff!==await isPaused(database,result.number))){
+    if(!s||!result.number||whatsappOwner(s.identitySecret,result.number)!==job.sessionKey||!runtime.allowed(s,result.number)||!await runtime.deliveryAllowed(job.command)||(result.action==="reply"&&!await pauseMatches(database,result.number,!!result.handoff))){
       await database.automationMessage.updateMany({where:{id,state:"ready"},data:{state:"ignored",result:{}}});
       return {action:"ignore"};
     }
-    const claimed=await database.automationMessage.updateMany({where:{id,state:"ready"},data:{state:"sending"}});
+    const claimed=await database.$transaction(async tx=>{
+      await lockSafety(tx);
+      if(await suspended(tx)||await optedOut(tx,patientKey(s.identitySecret,phoneKey(result.number!)))||await optedOut(tx,job.sessionKey))return {count:0};
+      return tx.automationMessage.updateMany({where:{id,state:"ready"},data:{state:"sending"}});
+    });
     return claimed.count?result:{action:"ignore"};
   });
   app.post("/whatsapp/delivery/:id/sent",async request=>{
     const {id}=z.object({id:z.string().regex(/^[a-f0-9]{64}$/)}).parse(request.params);
     const {messageId}=z.object({messageId:z.string().min(1).max(200)}).parse(request.body);
     const job=await database.automationMessage.findUnique({where:{id}});
-    if(job?.state==="sending")await database.automationMessage.updateMany({where:{id,state:"sending"},data:{state:"sent",result:json({...job.result as object,sentMessageId:messageId})}});
+    if(job?.state==="sending")await database.$transaction(async tx=>{
+      await lockSafety(tx);
+      const saved=await tx.automationMessage.updateMany({where:{id,state:"sending"},data:{state:"sent",result:json({...job.result as object,sentMessageId:messageId})}});
+      if(saved.count)await deliveryOutcome(tx,true);
+    });
     return {success:true};
   });
   app.post("/whatsapp/cleanup",async()=>runtime.cleanup());
@@ -201,13 +274,20 @@ export async function registerRuntimeRoutes(app:FastifyInstance,services:AuthSer
         AND (c."leaseUntil" IS NULL OR c."leaseUntil" <= NOW())
       ORDER BY CASE WHEN m.state='echo' THEN 0 ELSE 1 END,
         m."createdAt" LIMIT 10`;
-    return {ids:ids.map(v=>v.id)};
+    const alert=await monitor(services);
+    return {ids:ids.map(v=>v.id),alert};
   });
   app.post("/whatsapp/error",async request=>{
     const {deliveryId}=z.object({deliveryId:z.string().regex(/^[a-f0-9]{64}$/).optional()}).parse(request.body);
     if(deliveryId){
       const job=await database.automationMessage.findUnique({where:{id:deliveryId}});
-      await database.automationMessage.updateMany({where:{id:deliveryId,state:{in:["ready","sending"]}},data:{state:"uncertain"}});
+      const changed=await database.$transaction(async tx=>{
+        await lockSafety(tx);
+        const failed=await tx.automationMessage.updateMany({where:{id:deliveryId,state:{in:["ready","sending"]}},data:{state:"uncertain"}});
+        if(failed.count)await deliveryOutcome(tx,false);
+        return failed.count;
+      });
+      if(!changed||await suspended(database))return {};
       const result=job?.result as unknown as Result|undefined;
       if(result?.number){const opened=await openHandoff(database,{from:result.number,reason:"Falha ou entrega incerta no WhatsApp"},services.env.APP_ORIGIN);await database.automationSession.deleteMany({where:{key:job!.sessionKey}});if(opened?.alert)return {alert:opened.alert};}
     }
@@ -215,7 +295,7 @@ export async function registerRuntimeRoutes(app:FastifyInstance,services:AuthSer
     const target=await database.handoffAlert.findUnique({where:{id:"clinic"}});
     const once=target?await database.automationMessage.createMany({skipDuplicates:true,data:[{id:digest(`ops:${Math.floor(Date.now()/300000)}`),sessionKey:"system",payload:{},state:"ignored",availableAt:new Date(),expiresAt:new Date(Date.now()+TTL)}]}):null;
     if(!once?.count)return {};
-    return target?{alert:{number:target.phone,text:"Painel da Dra. Luciana: houve uma falha no atendimento automático. Confira as Conversas e as execuções do n8n antes de tentar novamente."}}:{};
+    return target?{alert:{number:target.phone,text:"Painel da Dra. Luciana: houve uma falha no atendimento automático. Confira o WhatsApp da clínica e assuma o atendimento."}}:{};
   });
 }
 
@@ -232,7 +312,7 @@ export async function registerAutomationSettingsRoutes(app:FastifyInstance,{data
       if((old?.revision??0)!==i.revision)throw new AccessError(409,"As regras mudaram. Atualize a tela.");
       const data={enabled:i.enabled,schedulingEnabled:i.schedulingEnabled,policy:json(i.policy)};
       const s=old?await tx.automationSettings.update({where:{id:"clinic"},data:{...data,revision:{increment:1}}}):await tx.automationSettings.create({data:{id:"clinic",...data,identitySecret:randomBytes(32).toString("hex")}});
-      const ignored=(i.policy.ignoredNumbers??[]).map(n=>patientKey(s.identitySecret,phoneKey(n)));
+      const ignored=(i.policy.ignoredNumbers??[]).map(n=>whatsappOwner(s.identitySecret,n));
       if(ignored.length){
         await tx.automationMessage.updateMany({where:{sessionKey:{in:ignored},state:{in:["queued","echo","limited","planned","executed","ready"]}},data:{state:"ignored",payload:{},result:{}}});
         await tx.automationSession.deleteMany({where:{key:{in:ignored}}});

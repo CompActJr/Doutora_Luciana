@@ -30,7 +30,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "const out=[];for(const item of $input.all()){\nconst b=item.json.body||{};if(b.event!=='messages.upsert')continue;const d=b.data||{},k=d.key||{},jid=String(k.remoteJid||'');\nif(!k.id||!jid||/@(g\\.us|broadcast|newsletter)$/.test(jid))continue;\nconst resolved=jid.endsWith('@lid')?String(k.remoteJidAlt||k.senderPn||d.senderPn||''):jid;\nconst from=resolved.split('@')[0].replace(/\\D/g,'');if(!/^\\d{10,15}$/.test(from))continue;\nconst m=d.message||{},text=String(m.conversation||m.extendedTextMessage?.text||'').trim().slice(0,4000);\nconst media=m.audioMessage||m.pttMessage?'audio':m.imageMessage?'image':m.stickerMessage?'sticker':m.videoMessage||m.ptvMessage?'video':m.documentMessage?'document':undefined;\nif(!text&&!media&&!k.fromMe)continue;\nout.push({json:{from,messageId:String(k.id).slice(0,200),name:String(d.pushName||'').slice(0,200),text,fromMe:!!k.fromMe,...(media?{media}:{})}});\n}return out;"
+        "jsCode": "const out=[];for(const item of $input.all()){\nconst b=item.json.body||{};if(b.event!=='messages.upsert')continue;const d=b.data||{},k=d.key||{},jid=String(k.remoteJid||'');\nif(!k.id||!jid||/@(g\\.us|broadcast|newsletter)$/.test(jid))continue;\nconst candidates=jid.endsWith('@lid')?[k.remoteJidAlt,k.senderPn,d.senderPn]:[jid];\nconst phones=new Set(candidates.map(v=>String(v||'').match(/^([1-9]\\d{9,14})(?::\\d+)?@s\\.whatsapp\\.net$/)?.[1]).filter(Boolean));\nif(phones.size!==1)continue;\nconst [from]=phones;\nconst m=d.message||{},text=String(m.conversation||m.extendedTextMessage?.text||'').trim().slice(0,4000);\nconst media=m.audioMessage||m.pttMessage?'audio':m.imageMessage?'image':m.stickerMessage?'sticker':m.videoMessage||m.ptvMessage?'video':m.documentMessage?'document':undefined;\nif(!text&&!media&&!k.fromMe)continue;\nout.push({json:{from,messageId:String(k.id).slice(0,200),name:String(d.pushName||'').slice(0,200),text,fromMe:!!k.fromMe,...(media?{media}:{})}});\n}return out;"
       }
     },
     {
@@ -1246,6 +1246,95 @@
           "waitForSubWorkflow": true
         }
       }
+    },
+    {
+      "id": "4de73c34f442b61a219470a2da6ab94f",
+      "name": "Aviso de suspensão?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        800,
+        800
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4de73c34",
+              "leftValue": "={{ Boolean($json.alert) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5aa2d0b93a3f3b1177950fac577428fe",
+      "name": "Avisar suspensão",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        800
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://evolution:8080/message/sendText/dra-teste",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({number:$json.alert.number,text:$json.alert.text}) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "b5fd8912c2c09b9395888b4ce429d451",
+      "name": "Confirmar aviso de suspensão",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1280,
+        800
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://backend:3001/api/v1/automation/whatsapp/alerts/' + $('Aviso de suspensão?').item.json.alert.id + '/sent' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({}) }}",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
     }
   ],
   "connections": {
@@ -1481,6 +1570,11 @@
             "node": "Expandir pendentes",
             "type": "main",
             "index": 0
+          },
+          {
+            "node": "Aviso de suspensão?",
+            "type": "main",
+            "index": 0
           }
         ]
       ]
@@ -1667,6 +1761,28 @@
         [
           {
             "node": "Escolher ferramenta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aviso de suspensão?": {
+      "main": [
+        [
+          {
+            "node": "Avisar suspensão",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Avisar suspensão": {
+      "main": [
+        [
+          {
+            "node": "Confirmar aviso de suspensão",
             "type": "main",
             "index": 0
           }

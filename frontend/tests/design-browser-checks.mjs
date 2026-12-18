@@ -21,7 +21,7 @@ export async function runDesignBrowserChecks({ page, database, root, login, navi
     await page.goto(`http://localhost:3100/${route}`);
     for (const width of [320, 390, 768, 1440]) { await page.setViewportSize({ width, height: 844 }); await noOverflow(route); }
   }
-  pass("Acesso e recuperação responsivos; mostrar/ocultar senha funciona sem alterar o valor");
+  pass("Login responsivo e redirecionamentos; mostrar/ocultar senha funciona sem alterar o valor");
 
   await page.setViewportSize({ width: 1440, height: 900 }); await login("admin");
   await page.getByRole("button", { name: /Primeira consulta fictícia/ }).click();

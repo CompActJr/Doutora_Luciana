@@ -2,15 +2,13 @@ import { createApp } from "./app.js";
 import { readEnvironment } from "./config/env.js";
 import { createDatabase } from "./plugins/database.js";
 import { createAuth } from "./modules/auth/auth.js";
-import { createResetMailer } from "./modules/auth/mail.js";
 
 const env = readEnvironment();
 const database = createDatabase(env.DATABASE_URL);
-const sendMail = createResetMailer(env);
-const auth = createAuth(database, env, sendMail);
+const auth = createAuth(database, env);
 const app = createApp({
   checkDatabase: async () => { await database.$queryRaw`SELECT 1`; },
-  authServices: { auth, database, env, resetEmailEnabled: Boolean(sendMail) },
+  authServices: { auth, database, env, resetEmailEnabled: false },
 });
 
 app.addHook("onClose", async () => { await database.$disconnect(); });

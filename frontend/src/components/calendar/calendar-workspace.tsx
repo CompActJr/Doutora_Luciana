@@ -1,4 +1,6 @@
 "use client";
+
+import { useFeedback } from "@/components/ui/feedback";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { ChevronLeft, ChevronRight, Plus, Settings } from "lucide-react";
 import Image from "next/image";
@@ -27,8 +29,8 @@ export function CalendarWorkspace() {
   const [anchor, setAnchor] = useState(() => localDateTime(new Date(), "America/Sao_Paulo").slice(0, 10));
   const [view, setView] = useState<"day" | "week" | "month">("week");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useFeedback("error");
+  const [notice, setNotice] = useFeedback("success");
   const [linkPhone,setLinkPhone]=useState("");
   const [refresh, setRefresh] = useState(0);
   const [saved, setSaved] = useState<Appointment | null>(null);
@@ -101,6 +103,19 @@ export function CalendarWorkspace() {
     } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível salvar."); if (e instanceof ApiError && e.status === 409 || saved && (!(e instanceof ApiError) || e.status >= 500)) setConflict(true); }
     finally { setBusy(false); }
   }
+  async function deleteCancelled() {
+    if (!saved || saved.appointmentStatus !== "cancelled" || !status || dirty || conflict || busy) return;
+    if (!window.confirm(`Excluir “${saved.title}” do Google Agenda? A consulta cancelada sairá do histórico.${saved.recurring ? " Apenas esta ocorrência será excluída." : ""}`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await calendarRequest(`/events/${encodeURIComponent(saved.id)}/cancelled`, { method: "DELETE", body: JSON.stringify({ etag: saved.etag, ...editorConnection, confirmDeletion: true }) });
+      setEditing(false); setSaved(null); setForm(blank); setRefresh(v => v + 1); setNotice("Consulta excluída do Google Agenda.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Não foi possível excluir a consulta.");
+      if (e instanceof ApiError && e.status === 409) setConflict(true);
+    } finally { setBusy(false); }
+  }
   async function cancelAppointment() {
     if (!saved || !status || !window.confirm(`Cancelar “${saved.title}”? A consulta ficará no histórico e o horário será liberado.${saved.recurring ? " Somente esta ocorrência será cancelada." : ""}`)) return;
     setBusy(true); setError(""); setNotice("");
@@ -108,7 +123,12 @@ export function CalendarWorkspace() {
     catch (e) { setError(e instanceof Error ? e.message : "Não foi possível cancelar."); if (e instanceof ApiError && e.status === 409) setConflict(true); }
     finally { setBusy(false); }
   }
-  function close() { if (confirmDiscard(dirty)) { setEditing(false); setSaved(null); setForm(blank); setConflict(false); } }
+  function close() {
+    if (!confirmDiscard(dirty)) return;
+    // Keep the refresh action available after a concurrent edit.
+    if (!saved || !conflict) setError("");
+    setEditing(false); setSaved(null); setForm(blank); setConflict(false);
+  }
   function move(direction: number) {
     if (view === "month") { const date = new Date(`${anchor.slice(0, 7)}-01T12:00:00Z`); date.setUTCMonth(date.getUTCMonth() + direction); setAnchor(date.toISOString().slice(0, 10)); }
     else setAnchor(addDays(anchor, direction * (view === "week" ? 7 : 1)));
@@ -116,6 +136,7 @@ export function CalendarWorkspace() {
   function selectDay(day: string) { if (!busy) setAnchor(day); }
   function changeTime(field: "startLocal" | "endLocal", value: string) {
     setForm(current => ({ ...current, [field]: value, appointmentStatus: current.appointmentStatus === "confirmed" ? "waiting" : current.appointmentStatus }));
+    if (conflict) setError("");
     setConflict(false);
   }
   const moved = Boolean(saved && (form.startLocal !== initial.startLocal || form.endLocal !== initial.endLocal));
@@ -138,7 +159,7 @@ export function CalendarWorkspace() {
     </header>
     <Segmented label="Visualização da agenda no celular" className="mb-4 w-full md:hidden" value={view} disabled={busy} onValueChange={setView} options={[{ value: "day", label: "Dia" }, { value: "week", label: "Semana" }, { value: "month", label: "Mês" }]} />
     {callback && (callback !== "connected" || status?.connected && !status.calendar) && <p className="feedback mb-4" role="status">{callback === "connected" ? "Conta Google autorizada. Escolha a agenda da clínica para continuar." : callback === "denied" ? "A autorização foi cancelada. Você pode tentar conectar novamente." : "Não foi possível concluir a autorização. Inicie a conexão novamente."}</p>}
-    {message && <div role="alert" className="feedback feedback-error mb-4"><p>{message}</p><Button variant="ghost" disabled={busy || loading} onClick={() => { if (!editing) setError(""); setRefresh(value => value + 1); void reload().catch(() => {}); }}>Atualizar agenda</Button>{editing && <p>Sua edição foi preservada. Reabra o evento atualizado antes de salvar novamente.</p>}</div>}
+    {!editing && message && <div role="alert" className="feedback feedback-error mb-4"><p>{message}</p><Button variant="ghost" disabled={busy || loading} onClick={() => { setError(""); setRefresh(value => value + 1); void reload().catch(() => {}); }}>Atualizar agenda</Button></div>}
     {notice && <p className="feedback mb-4" role="status">{notice}</p>}
     {(!connected || connectionOpen) && <div className="mb-5"><CalendarConnectionPanel status={status} reload={reload} disabled={busy || editing} /></div>}
     {connected && <>
@@ -184,9 +205,10 @@ export function CalendarWorkspace() {
         <p className="text-xs text-ink-soft">A situação é registrada manualmente. Cancelar mantém a consulta no histórico e libera o horário. Falta fica disponível após o início.</p>
         <p className="text-xs text-ink-soft">Horários em {zone}. Evite dados clínicos sensíveis. Salvar altera diretamente o Google Agenda; não envia WhatsApp nem cria lembretes pelo painel.</p>
         <Button type="submit" disabled={busy || conflict || saved !== null && !dirty}>{busy ? "Salvando…" : "Salvar no Google Agenda"}</Button>{saved && saved.appointmentStatus !== "cancelled" && <Button variant="secondary" disabled={busy || dirty || conflict} onClick={() => void cancelAppointment()}>Cancelar consulta</Button>}
+        {saved?.appointmentStatus === "cancelled" && <Button type="button" variant="secondary" className="text-danger-700" disabled={busy || dirty || conflict} onClick={() => void deleteCancelled()}>Excluir consulta cancelada</Button>}
         {dirty && <p role="status" className="text-xs text-ink-soft">Alterações ainda não salvas no Google.</p>}
       </fieldset></form>}
-      {saved?.editable&&<div className="mt-5 space-y-3 border-t border-line pt-4"><h3 className="font-bold">WhatsApp do paciente</h3><p className="text-sm text-ink-soft">{saved.whatsappLinked?"Esta consulta está vinculada a um WhatsApp. Informe outro número para substituir o vínculo.":"Para a assistente consultar ou alterar esta consulta, vincule o WhatsApp correto do paciente. O número não será escrito nas observações."}</p><label className="block text-sm" htmlFor="appointment-phone">Número com DDD<input id="appointment-phone" type="tel" className="field mt-2 w-full" maxLength={30} disabled={busy} value={linkPhone} onChange={e=>setLinkPhone(e.target.value)}/></label><Button variant="secondary" disabled={busy||dirty||conflict||!linkPhone.trim()} onClick={async()=>{
+      {saved?.editable&&<div className="mt-5 space-y-3 border-t border-line pt-4"><h3 className="font-bold">WhatsApp do paciente</h3><p className="text-sm text-ink-soft">{saved.whatsappLinked?"Confira o número completo com DDI e DDD. Para renovar um vínculo antigo, informe novamente o WhatsApp do paciente.":"Para a assistente consultar ou alterar esta consulta, vincule o WhatsApp correto do paciente. O número não será escrito nas observações."}</p><label className="block text-sm" htmlFor="appointment-phone">Número com DDD<input id="appointment-phone" type="tel" className="field mt-2 w-full" maxLength={30} disabled={busy} value={linkPhone} onChange={e=>setLinkPhone(e.target.value)}/></label><Button variant="secondary" disabled={busy||dirty||conflict||!linkPhone.trim()} onClick={async()=>{
         if(!status?.generation||!window.confirm("Confirma que este WhatsApp pertence ao paciente desta consulta?"))return;setBusy(true);setError("");
         try{const r=await calendarRequest<{event:Appointment}>(`/events/${encodeURIComponent(saved.id)}/whatsapp`,{method:"PUT",body:JSON.stringify({phone:linkPhone,etag:saved.etag,connectionRevision:status.revision,connectionGeneration:status.generation})});setSaved(r.event);setLinkPhone("");setNotice("WhatsApp vinculado à consulta.");setRefresh(v=>v+1);}catch{setError("Não foi possível vincular. Confira o número e atualize a consulta.");}finally{setBusy(false);}
       }}>Vincular WhatsApp</Button>{saved.whatsappLinked&&<Button variant="ghost" disabled={busy||dirty||conflict} onClick={async()=>{if(!status?.generation||!window.confirm("Remover o acesso desta consulta pelo WhatsApp?"))return;setBusy(true);try{const r=await calendarRequest<{event:Appointment}>(`/events/${encodeURIComponent(saved.id)}/whatsapp`,{method:"PUT",body:JSON.stringify({phone:"",etag:saved.etag,connectionRevision:status.revision,connectionGeneration:status.generation})});setSaved(r.event);setRefresh(v=>v+1);}catch{setError("Não foi possível remover o vínculo. Atualize a consulta.");}finally{setBusy(false);}}}>Remover vínculo</Button>}</div>}

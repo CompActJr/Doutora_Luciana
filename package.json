@@ -30,6 +30,8 @@
     "demo:seed": "pnpm --filter @dra/backend run demo:seed",
     "db:generate": "pnpm --filter @dra/backend run db:generate",
     "db:validate": "pnpm --filter @dra/backend run db:validate",
+    "content:transfer": "pnpm --filter @dra/backend exec node --env-file-if-exists=../.env --import tsx src/content-transfer/cli.ts",
+    "test:transfer": "node scripts/test-auth-integration.mjs --transfer",
     "db:migrate": "pnpm --filter @dra/backend run db:migrate"
   }
 }

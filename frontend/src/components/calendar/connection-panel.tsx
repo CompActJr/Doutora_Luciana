@@ -1,4 +1,6 @@
 "use client";
+
+import { useFeedback } from "@/components/ui/feedback";
 import { useId, useState } from "react";
 import type { CalendarChoice, CalendarStatus } from "@dra/contracts";
 import { calendarRequest } from "@/lib/calendar";
@@ -17,8 +19,8 @@ export function CalendarConnectionPanel({ status, reload, disabled = false, inte
   const [busy, setBusy] = useState(false);
   const [choices, setChoices] = useState<CalendarChoice[] | null>(null);
   const [selected, setSelected] = useState("");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useFeedback("error");
+  const [notice, setNotice] = useFeedback("success");
   const inactive = busy || disabled;
   async function connect() {
     setBusy(true); setError("");

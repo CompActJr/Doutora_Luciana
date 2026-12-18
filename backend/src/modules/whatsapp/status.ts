@@ -33,6 +33,7 @@ export async function registerWhatsappRoutes(app: FastifyInstance, { database, e
     reply.header("Cache-Control", "no-store");
     const [status,settings]=await Promise.all([readWhatsappStatus(env,transport),database.automationSettings.findUnique({where:{id:"clinic"},select:{enabled:true,policy:true}})]);
     const mode=!settings?.enabled?"off":(settings.policy as {audience?:string})?.audience==="all"?"all":"test";
-    return {...status,mode};
+    const safety=await database.whatsappSafety.findUnique({where:{id:"clinic"},select:{until:true}});
+    return {...status,mode:settings?.enabled && safety?.until ? "paused" : mode};
   });
 }

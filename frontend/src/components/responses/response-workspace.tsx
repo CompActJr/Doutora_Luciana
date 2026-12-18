@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeedback } from "@/components/ui/feedback";
+
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ResponseTemplate, ResponseTemplateInput, ResponseTemplateResponse, ResponseTemplatesResponse } from "@dra/contracts";
 import { Copy } from "lucide-react";
@@ -41,8 +43,8 @@ export function ResponseWorkspace() {
   const [initial, setInitial] = useState<Form>(emptyForm);
   const [form, setForm] = useState<Form>(emptyForm);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useFeedback("error");
+  const [notice, setNotice] = useFeedback("success");
   const [conflict, setConflict] = useState(false);
   const [panel, setPanel] = useState<"list" | "editor">("list");
   const heading = useRef<HTMLHeadingElement>(null);

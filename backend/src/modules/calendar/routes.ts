@@ -4,15 +4,16 @@ import { z } from "zod";
 import type { CalendarStatus } from "@dra/contracts";
 import type { Environment } from "../../config/env.js";
 import type { createDatabase } from "../../plugins/database.js";
-import type { CalendarConnection, Prisma } from "../../generated/prisma/client.js";
+import type { CalendarConnection } from "../../generated/prisma/client.js";
+import { lockCalendar as lock, syncCalendarZone } from "./zone-sync.js";
 import { AccessError } from "../users/service.js";
 import { contentRevision, parseContent } from "../content/validation.js";
 import { encryptToken, decryptToken } from "./crypto.js";
 import { CalendarAuthError, calendarScopes, publicAppointment, type GoogleCalendarProvider, type GoogleEventBody } from "./google.js";
 import { localToInstant } from "./time.js";
 import { appointmentState, appointmentStateKey, appointmentStatusPatch, appointmentStatusSchema, readAppointmentStatus } from "./appointment-status.js";
-import { normalizePhone, phoneKey } from "../handoffs/service.js";
-import { patientKey } from "../automation/scheduling.js";
+import { normalizePhone } from "../handoffs/service.js";
+import { whatsappOwner } from "../automation/scheduling.js";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const appointmentInput = z.strictObject({ title: z.string().trim().min(3).max(120), notes: z.string().trim().max(2000), startLocal: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/), endLocal: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/) });
@@ -24,7 +25,6 @@ export async function registerCalendarRoutes(app: FastifyInstance, { database, e
   const redirectUri = `${env.APP_ORIGIN}/api/v1/calendar/oauth/callback`;
   const configured = Boolean(provider && env.GOOGLE_CALENDAR_CLIENT_ID && env.GOOGLE_CALENDAR_CLIENT_SECRET && env.GOOGLE_CALENDAR_TOKEN_KEY);
   const requireConfig = () => { if (!configured || !provider) throw new AccessError(503, "Configure o aplicativo Google Agenda no servidor para conectar sua conta."); return provider; };
-  const lock = (tx: Prisma.TransactionClient) => tx.$queryRaw`SELECT pg_advisory_xact_lock(773946201)::text`;
   const selected = (connection: CalendarConnection | null, revision: number, generation: string): CalendarConnection & { calendarId: string } => {
     if (!connection || connection.needsReconnect) throw new AccessError(409, "Conecte ou reconecte sua conta Google.");
     if (!connection.calendarId) throw new AccessError(409, "Selecione uma agenda para continuar.");
@@ -50,11 +50,14 @@ export async function registerCalendarRoutes(app: FastifyInstance, { database, e
   async function withConnection<T>(revision: number, expectedGeneration: string, run: (connection: CalendarConnection & { calendarId: string }, token: string, google: GoogleCalendarProvider) => Promise<T>): Promise<T> {
     let generation: string | undefined;
     try {
+      const initial = selected(await database.calendarConnection.findUnique({ where: { id: "clinic" } }), revision, expectedGeneration);
+      generation = initial.generation;
+      const token = await access(initial);
+      await syncCalendarZone(database, requireConfig(), token, initial);
       return await protect(() => database.$transaction(async (tx) => {
         await lock(tx);
         const connection = selected(await tx.calendarConnection.findUnique({ where: { id: "clinic" } }), revision, expectedGeneration);
-        generation = connection.generation;
-        return run(connection, await access(connection), requireConfig());
+        return run(connection, token, requireConfig());
       }, { maxWait: 10000, timeout: 60000 }));
     } catch (error) {
       if (error instanceof CalendarAuthError && generation) await database.calendarConnection.updateMany({ where: { id: "clinic", generation }, data: { needsReconnect: true } });
@@ -70,7 +73,17 @@ export async function registerCalendarRoutes(app: FastifyInstance, { database, e
   }
   app.get("/api/v1/calendar/status", async (request): Promise<CalendarStatus> => {
     await currentUser(request);
-    const connection = await database.calendarConnection.findUnique({ where: { id: "clinic" } });
+    let connection = await database.calendarConnection.findUnique({ where: { id: "clinic" } });
+    if (configured && connection?.calendarId && !connection.needsReconnect) {
+      try {
+        connection = await syncCalendarZone(database, requireConfig(), await access(connection), { ...connection, calendarId: connection.calendarId });
+      } catch (error) {
+        // Manter disponíveis a troca de agenda e a desconexão mesmo sem acesso ao Google.
+        if (!(error instanceof AccessError)) throw error;
+        if (error instanceof CalendarAuthError) await database.calendarConnection.updateMany({ where: { id: "clinic", generation: connection.generation }, data: { needsReconnect: true } });
+        connection = await database.calendarConnection.findUnique({ where: { id: "clinic" } });
+      }
+    }
     return { configured, connected: Boolean(connection), needsReconnect: Boolean(connection?.needsReconnect), email: connection?.email ?? null, revision: connection?.revision ?? 0, generation: connection?.generation ?? null, redirectUri,
       calendar: connection?.calendarId ? { id: connection.calendarId, name: connection.calendarName ?? "Agenda da clínica", timeZone: connection.timeZone, primary: false } : null };
   });
@@ -215,6 +228,18 @@ export async function registerCalendarRoutes(app: FastifyInstance, { database, e
       return { event: publicAppointment(Object.keys(patch).length ? await google.update(token, connection.calendarId, id, input.etag, patch) : source) };
     });
   });
+  app.delete("/api/v1/calendar/events/:id/cancelled", async request => {
+    await currentUser(request);
+    const { id } = parseContent(eventParams, request.params);
+    const input = parseContent(z.strictObject({ ...versionInput, etag: z.string().min(1).max(500), confirmDeletion: z.literal(true) }), request.body);
+    return withConnection(input.connectionRevision, input.connectionGeneration, async (connection, token, google) => {
+      const source = await google.event(token, connection.calendarId, id);
+      if (source.etag !== input.etag || !publicAppointment(source).editable || readAppointmentStatus(source).appointmentStatus !== "cancelled")
+        throw new AccessError(409, "Só é possível excluir uma consulta cancelada e sem alterações. Atualize a agenda.");
+      await google.remove(token, connection.calendarId, id, input.etag);
+      return { success: true };
+    });
+  });
   app.delete("/api/v1/calendar/events/:id", async (request) => {
     await currentUser(request);
     const { id } = parseContent(eventParams, request.params);
@@ -239,7 +264,10 @@ export async function registerCalendarRoutes(app: FastifyInstance, { database, e
       if(!s)throw new AccessError(409,"Salve as regras de atendimento em Integrações primeiro.");
       const event=await google.event(token,c.calendarId,id);
       if(!publicAppointment(event).editable||event.etag!==input.etag)throw new AccessError(409,"O evento mudou ou não permite alteração.");
-      return {event:publicAppointment(await google.update(token,c.calendarId,id,input.etag,{extendedProperties:{private:{draPatientKey:number?patientKey(s.identitySecret,phoneKey(number)):null}}}))};
+      return {event:publicAppointment(await google.update(token,c.calendarId,id,input.etag,{extendedProperties:{private:{
+        draPatientKey:number?whatsappOwner(s.identitySecret,number):null,
+        ...(number && event.extendedProperties?.private?.draSimulatorKey ? { draSimulatorKey: null } : {}),
+      }}}))};
     });
   });
 }

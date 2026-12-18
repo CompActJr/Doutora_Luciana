@@ -1,0 +1,20 @@
+name: dra-hml
+services:
+  caddy:
+    volumes:
+      - ./infra/caddy/Caddyfile.hml:/etc/caddy/Caddyfile:ro
+  n8n:
+    ports: ["127.0.0.1:5678:5678"]
+    environment:
+      N8N_HOST: localhost
+      N8N_PROTOCOL: http
+      N8N_EDITOR_BASE_URL: http://localhost:5678/
+      WEBHOOK_URL: http://n8n:5678/
+      N8N_SECURE_COOKIE: "true"
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_ON_ERROR: none
+      EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS: "false"
+  backend:
+    environment:
+      OPENAI_ADMIN_KEY: ""
+      WHATSAPP_TEST_ALLOWED_NUMBERS: ${WHATSAPP_TEST_ALLOWED_NUMBERS:-}

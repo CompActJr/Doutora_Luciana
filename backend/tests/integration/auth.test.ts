@@ -143,15 +143,17 @@ test("autenticação com PostgreSQL isolado", { skip: !databaseURL }, async (t) 
       assert.match(String(response.headers["set-cookie"]), /; Secure/i);
     } finally { await prod.close(); }
   });
-  await t.test("sem SMTP a recuperação fica explicitamente indisponível para qualquer e-mail", async () => {
+  await t.test("com recuperação desativada, pedidos, links e tokens ficam indisponíveis", async () => {
     const offline = createApp({ logger: false, checkDatabase: async () => {}, authServices: {
       auth: createAuth(database, env), database, env, resetEmailEnabled: false,
     } });
     try {
       for (const email of [admin.email, "ausente@example.invalid"]) {
         const response = await offline.inject({ method: "POST", url: "/api/v1/auth/request-password-reset", payload: { email }, headers: { origin: env.APP_ORIGIN } });
-        assert.equal(response.statusCode, 503);
+        assert.equal(response.statusCode, 404);
       }
+      assert.equal((await offline.inject({ method: "GET", url: "/api/v1/auth/reset-password/test" })).statusCode, 404);
+      assert.equal((await offline.inject({ method: "POST", url: "/api/v1/auth/reset-password", payload: { token: "test" }, headers: { origin: env.APP_ORIGIN } })).statusCode, 404);
     } finally { await offline.close(); }
   });
   await t.test("logout invalida a sessão no banco", async () => {

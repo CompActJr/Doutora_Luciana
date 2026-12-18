@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeedback } from "@/components/ui/feedback";
+
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api";
 import { AppCard } from "@/components/app/app-card";
@@ -11,8 +13,8 @@ type Policy = {audience?:"test"|"all";ignoredNumbers?:string[];durationMinutes:n
 type Settings = {revision:number;enabled:boolean;schedulingEnabled:boolean;policy:Policy};
 const days=["Domingo","Segunda-feira","Terça-feira","Quarta-feira","Quinta-feira","Sexta-feira","Sábado"];
 export function AutomationSettings({hasTestNumbers,onSaved}:{hasTestNumbers?:boolean;onSaved:()=>void}) {
-  const [value,setValue]=useState<Settings|null>(null),[saved,setSaved]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
-  useEffect(()=>{let active=true;apiRequest<Settings>("/automation-settings").then(v=>{if(active){setValue(v);setSaved(JSON.stringify(v));}}).catch(()=>{if(active)setError("Não foi possível carregar as regras do atendimento.");});return()=>{active=false;};},[]);
+  const [value,setValue]=useState<Settings|null>(null),[saved,setSaved]=useState(""),[error,setError]=useFeedback("error"),[busy,setBusy]=useState(false),[notice,setNotice]=useFeedback("success");
+  useEffect(()=>{let active=true;apiRequest<Settings>("/automation-settings").then(v=>{if(active){setValue(v);setSaved(JSON.stringify(v));}}).catch(()=>{if(active)setError("Não foi possível carregar as regras do atendimento.");});return()=>{active=false;};},[setError]);
   const dirty=Boolean(value&&JSON.stringify(value)!==saved);
   useUnsavedChanges(dirty,()=>{if(saved)setValue(JSON.parse(saved) as Settings);});
   if(!value)return <AppCard><h2 className="text-xl font-bold">Atendimento e agendamento</h2><p role={error?"alert":"status"}>{error||"Carregando regras…"}</p></AppCard>;
@@ -32,6 +34,7 @@ export function AutomationSettings({hasTestNumbers,onSaved}:{hasTestNumbers?:boo
         <textarea className="mt-1 block w-full rounded-field border border-line bg-white p-3" rows={3} value={value.policy.ignoredNumbers?.join("\n")??""} onChange={e=>policy({ignoredNumbers:e.target.value.split("\n")})}/>
       </label>
       <label className="flex items-center gap-3"><input type="checkbox" checked={value.schedulingEnabled} onChange={e=>setValue({...value,schedulingEnabled:e.target.checked})}/>Permitir agendamento pela assistente</label>
+      <p className="text-sm text-ink-soft">Essa opção também permite que o simulador consulte e altere o Google Agenda após sua confirmação, mesmo com as respostas do WhatsApp desligadas.</p>
       <fieldset><legend className="mb-3 font-bold">Dias de atendimento</legend><div className="flex flex-wrap gap-4">{days.map((day,i)=><label key={day} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={value.policy.workingDays.includes(i)} onChange={e=>policy({workingDays:e.target.checked?[...value.policy.workingDays,i].sort():value.policy.workingDays.filter(d=>d!==i)})}/>{day}</label>)}</div></fieldset>
       <div className="grid gap-4 sm:grid-cols-2">{([ ["durationMinutes","Duração da consulta (minutos)",15,240],["horizonDays","Oferecer horários nos próximos dias",1,90],["minimumNoticeMinutes","Antecedência para agendar (minutos)",0,10080],["cancellationNoticeHours","Antecedência para cancelar ou remarcar (horas)",0,168] ] as const).map(([key,label,min,max])=><label key={key} className="space-y-2 text-sm"><span>{label}</span><Input type="number" required min={min} max={max} value={value.policy[key]} onChange={e=>policy({[key]:Number(e.target.value)})}/></label>)}</div>
       <div className="space-y-3"><h3 className="font-bold">Períodos de atendimento</h3><p className="text-sm text-ink-soft">Cadastre somente horários confirmados pela doutora. Dias sem período não oferecem consultas.</p>

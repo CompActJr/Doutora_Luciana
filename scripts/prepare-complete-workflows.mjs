@@ -13,8 +13,10 @@ const save=(file,w)=>writeFileSync(new URL(file,root),JSON.stringify(w,null,2)+"
 const normalize=String.raw`const out=[];for(const item of $input.all()){
 const b=item.json.body||{};if(b.event!=='messages.upsert')continue;const d=b.data||{},k=d.key||{},jid=String(k.remoteJid||'');
 if(!k.id||!jid||/@(g\.us|broadcast|newsletter)$/.test(jid))continue;
-const resolved=jid.endsWith('@lid')?String(k.remoteJidAlt||k.senderPn||d.senderPn||''):jid;
-const from=resolved.split('@')[0].replace(/\D/g,'');if(!/^\d{10,15}$/.test(from))continue;
+const candidates=jid.endsWith('@lid')?[k.remoteJidAlt,k.senderPn,d.senderPn]:[jid];
+const phones=new Set(candidates.map(v=>String(v||'').match(/^([1-9]\d{9,14})(?::\d+)?@s\.whatsapp\.net$/)?.[1]).filter(Boolean));
+if(phones.size!==1)continue;
+const [from]=phones;
 const m=d.message||{},text=String(m.conversation||m.extendedTextMessage?.text||'').trim().slice(0,4000);
 const media=m.audioMessage||m.pttMessage?'audio':m.imageMessage?'image':m.stickerMessage?'sticker':m.videoMessage||m.ptvMessage?'video':m.documentMessage?'document':undefined;
 if(!text&&!media&&!k.fromMe)continue;
@@ -114,6 +116,14 @@ wire(dispatch,finalize,7);wire(dispatch,"Reservar entrega",8);wire(finalize,disp
 switchNode.position=[1520,0];
 main.nodes.find(n=>n.name===finalize).position=[2100,0];
 main.settings.errorWorkflow="draCompleteError1";
+const safetyCheck=check("Aviso de suspensão?","={{ Boolean($json.alert) }}");
+const safetySend=evo("Avisar suspensão","={{ JSON.stringify({number:$json.alert.number,text:$json.alert.text}) }}");
+const safetyAck=http("Confirmar aviso de suspensão","","={{ JSON.stringify({}) }}",{onError:"continueRegularOutput"});
+safetyAck.parameters.url="={{ 'http://backend:3001/api/v1/automation/whatsapp/alerts/' + $('Aviso de suspensão?').item.json.alert.id + '/sent' }}";
+[safetyCheck,safetySend,safetyAck].forEach((n,i)=>{n.position=[800+i*240,800];main.nodes.push(n);});
+wire("Buscar pendentes",safetyCheck.name);
+wire(safetyCheck.name,safetySend.name);
+wire(safetySend.name,safetyAck.name);
 save("chatbot.json",main);
 save("limpeza-memoria.json",workflow("draCompleteClean1","[PAINEL TESTE] Limpeza de memória do bot",[node("A cada hora","scheduleTrigger",{rule:{interval:[{field:"hours"}]}}),http("Apagar somente memória expirada","cleanup","={{ JSON.stringify({}) }}")],[["A cada hora","Apagar somente memória expirada"]]));
 save("aviso-erro.json",workflow("draCompleteError1","[PAINEL TESTE] Aviso de erro",[node("Erro do workflow","errorTrigger"),http("Consultar aviso seguro","error","={{ JSON.stringify({}) }}"),check("Há destinatário?","={{ Boolean($json.alert) }}"),evo("Avisar falha à doutora","={{ JSON.stringify({ number: $json.alert.number, text: $json.alert.text }) }}")],[["Erro do workflow","Consultar aviso seguro"],["Consultar aviso seguro","Há destinatário?"],["Há destinatário?","Avisar falha à doutora"]]));

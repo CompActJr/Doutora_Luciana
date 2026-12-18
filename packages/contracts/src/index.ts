@@ -85,14 +85,13 @@ export type ContentVersionsResponse = { items: ContentVersionSummary[]; total: n
 /** Estado real da conexão WhatsApp; testMode indica se há números de teste cadastrados. */
 // Gasto e uso do mês informados pela própria OpenAI (organização inteira). Saldo restante não tem API pública.
 export type OpenAiUsageResponse = { state: "unconfigured" | "available" | "unavailable"; periodStart: string | null; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; requests: number | null; checkedAt: string | null };
-export type WhatsappStatusResponse = { mode?: "off" | "test" | "all"; provider: "evolution" | null; state: "connected" | "connecting" | "disconnected" | "unavailable"; numberEnding: string | null; testMode: boolean };
-/** Conversas em que a assistente parou e espera a doutora. Sem texto das mensagens. */
-export type Handoff = { id: string; phone: string; name: string | null; reason: string; createdAt: string; lastMessageAt: string | null; resumeAt: string; alertRequestedAt: string | null; alertSentAt: string | null };
-export type HandoffsResponse = { items: Handoff[]; resumeHours: number; alertPhone: string | null };
+export type WhatsappStatusResponse = { mode?: "off" | "test" | "all" | "paused"; provider: "evolution" | null; state: "connected" | "connecting" | "disconnected" | "unavailable"; numberEnding: string | null; testMode: boolean };
+/** Configuração de aviso e retomada, sem dados dos pacientes. */
+export type HandoffsResponse = { resumeHours: number; pauseEnabled: boolean; alertPhone: string | null };
 /** Resposta ao n8n: alert é o aviso para o número da doutora; handoff encerra o histórico curto. */
 export type WhatsappAlert = { id: string; number: string; text: string };
 export type WhatsappReplyResponse = { action: "ignore"; alert?: WhatsappAlert } | { action: "reply"; text: string; versionId: string | null; handoff?: true; alert?: WhatsappAlert };
-export type AiStatusResponse = { available: boolean; model: string | null; whatsappEnabled: false };
+export type AiStatusResponse = { available: boolean; model: string | null; whatsappEnabled: false; simulationCalendar?: boolean };
 export type SimulationAdjustment = {
   id: string; simulationId: string | null; messageIndex: number; target: "response" | "assistant";
   responseId: string | null; baseRevision: number; baseText: string; instruction: string;
@@ -111,7 +110,7 @@ export type AutomationContentResponse = {
     behaviorRules: Pick<AssistantBehaviorRule, "id" | "text" | "revision">[];
   };
 };
-export type SimulationMessage = { role: "user" | "assistant"; content: string; requestId?: string; sources?: { id: string; title: string; kind: ContentKind }[]; /** Presente quando a conversa passa para a doutora. */ handoff?: { reason: string } };
+export type SimulationMessage = { role: "user" | "assistant"; content: string; requestId?: string; calendarConfirmation?: { name: string; timeZone: string }; sources?: { id: string; title: string; kind: ContentKind }[]; /** Presente quando a conversa passa para a doutora. */ handoff?: { reason: string } };
 export type Simulation = { id: string; mode: "demo" | "openai"; versionId: string | null; fingerprint: string; messages: SimulationMessage[]; revision: number; createdAt: string; updatedAt: string };
 export type SimulationResponse = { simulation: Simulation };
 export type SimulationsResponse = { items: Simulation[] };

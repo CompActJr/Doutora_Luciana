@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeedback } from "@/components/ui/feedback";
+
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import type { ContentDraftResponse, ContentVersion, ContentVersionsResponse } from "@dra/contracts";
@@ -14,8 +16,8 @@ export function VersionsWorkspace() {
   // Começa ocupado: a primeira leitura é disparada pelo efeito abaixo.
   const [busy, setBusy] = useState(true);
   const [reload, setReload] = useState(0);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useFeedback("error");
+  const [notice, setNotice] = useFeedback("success");
   const [note, setNote] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   useUnsavedChanges(Boolean(note.trim()), () => setNote(""));
@@ -30,7 +32,7 @@ export function VersionsWorkspace() {
       .catch((e: Error) => { if (alive) setError(e.message); })
       .finally(() => { if (alive) setBusy(false); });
     return () => { alive = false; };
-  }, [page, reload]);
+  }, [page, reload, setError]);
   function refresh() { setBusy(true); setError(""); setReload((value) => value + 1); }
   function changePage(next: number) { setBusy(true); setError(""); setPage(next); }
   async function activate(event: FormEvent) {

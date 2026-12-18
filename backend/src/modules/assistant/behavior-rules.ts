@@ -12,9 +12,13 @@ export const behaviorRuleSelect = {
   sourceSimulationId: true, sourceMessageIndex: true, createdAt: true, updatedAt: true,
 } as const;
 const text = z.string().trim().min(3).max(1000);
-const createSchema = z.strictObject({ text, requestId: z.uuid(), source: z.strictObject({ simulationId: z.uuid(), messageIndex: z.number().int().min(0).max(39) }).optional() });
+const createSchema = z.strictObject({ text, requestId: z.uuid(), source: z.strictObject({ simulationId: z.uuid(), messageIndex: z.number().int().min(0).max(2_147_483_647) }).optional() });
 const updateSchema = z.strictObject({ revision: contentRevision, text: text.optional(), isActive: z.boolean().optional() }).refine(input => input.text !== undefined || input.isActive !== undefined);
 type Services = { database: ReturnType<typeof createDatabase>; currentUser: (request: FastifyRequest) => Promise<{ id: string }> };
+
+export function behaviorRuleHash(input: Pick<z.infer<typeof createSchema>, "text" | "source">) {
+  return createHash("sha256").update(JSON.stringify({ text: input.text, source: input.source ?? null })).digest("hex");
+}
 
 export async function registerBehaviorRuleRoutes(app: FastifyInstance, { database, currentUser }: Services) {
   app.get("/api/v1/assistant-rules", async request => {
@@ -24,7 +28,7 @@ export async function registerBehaviorRuleRoutes(app: FastifyInstance, { databas
   app.post("/api/v1/assistant-rules", async (request, reply) => {
     const user = await currentUser(request);
     const input = parseContent(createSchema, request.body);
-    const requestHash = createHash("sha256").update(JSON.stringify({ text: input.text, source: input.source ?? null })).digest("hex");
+    const requestHash = behaviorRuleHash(input);
     const result = await saveAndPublish(database, user.id, async tx => {
       // Serializa limites e repetição, inclusive entre abas; não altera a titularidade.
       await tx.$queryRaw`SELECT "id" FROM "panelOwner" WHERE "id" = 'clinic' FOR UPDATE`;

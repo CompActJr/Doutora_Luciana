@@ -38,9 +38,11 @@ test("dashboard: ajustes privados, revisão e preservação de versões", async 
   const created = await req("POST", "/simulations", { mode: "demo", versionId: null });
   assert.equal(created.statusCode, 201);
   let sim = created.json<SimulationResponse>().simulation;
-  const sent = await req("POST", `/simulations/${sim.id}/messages`, { content: "consulta dashboard", revision: sim.revision, requestId: randomUUID() });
-  assert.equal(sent.statusCode, 200); sim = sent.json<SimulationResponse>().simulation;
-  const input = () => ({ requestId: randomUUID(), messageIndex: 1, instruction: "Seja mais acolhedora sem mudar os fatos.", target: "response", responseId: response.id });
+  for (let i = 0; i < 21; i++) {
+    const sent = await req("POST", `/simulations/${sim.id}/messages`, { content: "consulta dashboard", revision: sim.revision, requestId: randomUUID() });
+    assert.equal(sent.statusCode, 200); sim = sent.json<SimulationResponse>().simulation;
+  }
+  const input = () => ({ requestId: randomUUID(), messageIndex: 41, instruction: "Seja mais acolhedora sem mudar os fatos.", target: "response", responseId: response.id });
   const activeBefore = await db.contentRelease.findUnique({ where: { id: "clinic" } });
   const snapshotBefore = (await db.simulation.findUniqueOrThrow({ where: { id: sim.id } })).snapshot;
   await t.test("recusa anônimos, token serviço, origem hostil e mensagem/fonte inválidas", async () => {

@@ -25,7 +25,11 @@ SELECT json_build_object(
   'assistente',EXISTS(SELECT FROM active WHERE s->>'assistant' IS NOT NULL),
   'semExemplo',NOT EXISTS(SELECT FROM texts WHERE t ~* '(\[EXEMPLO|exemplo para revis)'),
   'semEquipe',NOT EXISTS(SELECT FROM texts WHERE t ~* '\mequipe\M'),
-  'gatilhoRecomendado',EXISTS(SELECT FROM active WHERE s->'assistant'->>'handoffTriggers' ILIKE '%Quer marcar consulta e já informou nome, motivo e melhor período%'),
+  'encaminhamentoConfigurado',EXISTS(SELECT FROM active WHERE
+    length(trim(s->'assistant'->>'handoffMessage'))>0 AND jsonb_array_length(s->'assistant'->'handoffTriggers')>0 AND
+    (EXISTS(SELECT FROM automation_settings WHERE id='clinic' AND "schedulingEnabled")
+      OR s->'assistant'->>'handoffTriggers' ILIKE '%Quer marcar consulta e já informou nome, motivo e melhor período%')),
+  'retomadaConfigurada',EXISTS(SELECT FROM handoff_settings WHERE id='clinic' AND hours BETWEEN 1 AND 720),
   'numeroAvisos',EXISTS(SELECT FROM handoff_alert WHERE id='clinic'),
   'agendaSelecionadaLocal',EXISTS(SELECT FROM calendar_connection WHERE "calendarId" IS NOT NULL AND NOT "needsReconnect"),
   'modoTeste',EXISTS(SELECT FROM automation_settings WHERE id='clinic' AND coalesce(policy->>'audience','test')='test')
@@ -37,10 +41,9 @@ const state=JSON.parse(db.stdout);
 const configured=(...keys)=>keys.every(k=>Boolean(config[k]?.trim()));
 const checks={
   ...state,
-  smtpConfigurado:configured("SMTP_HOST","SMTP_FROM") && configured("SMTP_USER")===configured("SMTP_PASSWORD"),
   iaConfigurada:configured("OPENAI_API_KEY","OPENAI_MODEL"),
   testeConfigurado:configured("N8N_SERVICE_TOKEN","WHATSAPP_TEST_ALLOWED_NUMBERS","EVOLUTION_API_KEY")
 };
-console.log("Verificação local de cadastro e configuração, sem testar serviços externos.");
+console.log("Verificação de cadastro e configuração local. Não certifica produção nem testa serviços externos.");
 console.table(checks);
 if(!checks.assuntosEmUso||Object.values(checks).includes(false))process.exitCode=1;

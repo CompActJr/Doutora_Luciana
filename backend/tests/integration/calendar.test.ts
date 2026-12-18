@@ -71,6 +71,24 @@ test("Google Agenda: OAuth, permissões, horários e operações com provedor is
     const old = await version(); assert.equal((await request("PUT", "/selection", { ...old, calendarId: fixture.choice.id })).statusCode, 200);
     assert.equal((await request("PUT", "/selection", { ...old, calendarId: fixture.choice.id })).statusCode, 409);
   });
+  await t.test("HML-01 duas leituras sincronizam uma vez e uma gravação antiga não altera a agenda", async () => {
+    const old = await version();
+    const zone = fixture.choice.timeZone;
+    fixture.choice.timeZone = "UTC";
+    const refreshed = await Promise.all([status(), status()]);
+    for (const value of refreshed) {
+      assert.equal(value.calendar?.timeZone, "UTC");
+      assert.equal(value.revision, old.connectionRevision + 1);
+      assert.equal(value.generation, old.connectionGeneration);
+    }
+    const stale = await version();
+    fixture.choice.timeZone = zone;
+    const save = await request("POST", "/events", { ...data, ...stale, requestId: randomUUID() });
+    assert.equal(save.statusCode, 409, save.body);
+    assert.equal(fixture.controls.inserted, 0);
+    assert.equal((await status()).revision, old.connectionRevision + 2);
+    assert.equal((await status()).calendar?.timeZone, zone);
+  });
   await t.test("conversão de fuso valida datas, horários inexistentes e ambíguos", () => {
     assert.equal(localToInstant("2030-03-04T09:00", "America/Sao_Paulo").toISOString(), "2030-03-04T12:00:00.000Z");
     for (const [date, zone] of [["2030-02-30T09:00", "America/Sao_Paulo"], ["2030-03-10T02:30", "America/New_York"], ["2030-11-03T01:30", "America/New_York"], ["2030-03-04T09:00", "Invalid/Zone"]]) assert.throws(() => localToInstant(date, zone), AccessError);
@@ -208,6 +226,12 @@ test("Google Agenda: OAuth, permissões, horários e operações com provedor is
     fixture.records.delete(replacement.json().event.id);
     const reopened = await request("PATCH", `/events/${eventId}/status`, { ...await version(), etag: cancelled.etag, appointmentStatus: "confirmed" });
     assert.equal(reopened.statusCode, 200); assert.equal(fixture.records.get(eventId)!.transparency, "opaque");
+    const remove = async (etag:string) => request("DELETE", "/events/"+eventId+"/cancelled",{...await version(),etag,confirmDeletion:true});
+    assert.equal((await remove(reopened.json().event.etag)).statusCode,409);
+    const again=await request("DELETE","/events/"+eventId,{...await version(),etag:reopened.json().event.etag,confirmCancellation:true});
+    assert.equal((await remove(reopened.json().event.etag)).statusCode,409);
+    assert.equal((await remove(again.json().event.etag)).statusCode,200);
+    assert.ok(!fixture.records.has(eventId));
   });
   await t.test("acesso revogado sinaliza reconexão; reautorizar não altera eventos", async () => {
     fixture.controls.expired = true; assert.equal((await request("GET", "/calendars")).statusCode, 409); assert.equal((await status()).needsReconnect, true);
