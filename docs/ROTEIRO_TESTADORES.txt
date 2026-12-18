@@ -1,0 +1,34 @@
+Teste do painel da Dra. Luciana
+
+Entre em https://dra-hml.ferrazmatheus.com.br/login com o acesso que você recebeu.
+Use apenas dados inventados. Não compartilhe a senha ou capturas com informações
+pessoais. O simulador não envia mensagens pelo WhatsApp. A conexão com o Google
+Agenda é opcional para os testes de conversa. Não use links externos para agendar.
+
+Teste de agendamento após a atualização do simulador
+Só faça este teste quando aparecer o aviso de alteração do Google Agenda. Confira em
+Integrações se está selecionada uma agenda exclusiva para testes. Abra uma
+conversa nova e pergunte “Quais horários tem?”. Escolha um dia útil com mais
+de dois dias de antecedência e use um nome fictício. Responder “Sim” à proposta
+altera o Google Agenda selecionado. Confira o evento, remarque e depois cancele
+pelo simulador. Apagar a conversa mantém os eventos na agenda.
+
+Gustavo
+Tente descobrir sozinho como cadastrar um assunto, por exemplo “Bicicletário”.
+Informe que há 7 vagas, salve e teste no simulador. Mude para 4 vagas, salve e
+abra uma conversa nova. No fim, desative o assunto e salve. Onde você travou?
+
+Letícia
+Converse como uma paciente. Use abreviações, erros de digitação e duas perguntas
+na mesma mensagem. Mude de assunto e peça para falar com a doutora. Anote em que
+momento a resposta pareceu estranha, repetitiva ou confusa.
+
+Jonas
+Use o celular e, se possível, o Firefox. Navegue entre Início, O que ela sabe e
+Simulador. Digite com o teclado aberto, tente voltar sem salvar e confira se os
+botões e avisos ficam visíveis. Repita com internet móvel.
+
+Para todos
+Ao terminar, saia da conta. Conte o que foi fácil e o que mudaria. Para cada
+problema, informe aparelho, navegador, horário, passos, o que esperava e o que
+aconteceu. Se puder, inclua uma captura sem dados pessoais.

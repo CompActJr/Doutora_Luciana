@@ -1,5 +1,20 @@
 # Etapa 2 — versões, simulador e sugestões de IA
 
+Atualização de 15/12/2026 — simulador e WhatsApp de teste usam os mesmos assuntos em uso, a mesma busca e o mesmo prompt, que a doutora vê por inteiro em Assistente → Conferir. Detalhes em [CONHECIMENTO_ASSISTENTE.md](CONHECIMENTO_ASSISTENTE.md).
+
+Atualização de 14/12/2026 — consumo da OpenAI: a pedido do usuário, os cards ChatGPT (Início e Integrações) mostram o gasto do mês em USD, tokens e chamadas **informados pela própria OpenAI**, sem soma local. `GET /api/v1/ai/usage` (sessão da doutora, `no-store`) consulta `/v1/organization/costs` e `/v1/organization/usage/completions` com `OPENAI_ADMIN_KEY` (chave de administrador, criada em Settings → Organization → Admin keys; só backend), cache de 5 min e paginação limitada. Os valores cobrem a organização inteira e chegam com alguns minutos de atraso. Devolve só totais (nunca e-mails, projetos ou IDs de chave). A OpenAI não tem API pública de saldo restante: o card informa “Só no site da OpenAI” e o botão abre a página de Billing. Sem chave: “Consumo indisponível”; falha: idem, sem valores inventados. Testes: `backend/tests/openai-usage.test.ts` (transporte fictício) e verificação de navegador em `integrations-rebrand-checks.mjs`. Consulta real conferida uma vez em 14/12/2026 (HTTP 200 nas duas APIs, só totais impressos).
+
+Atualização de 01/12/2026: simulador também disponível no dashboard, com pedidos de ajuste por mensagem, propostas editáveis e histórico privado. Aplicação altera apenas o rascunho com revisão conferida, preservando versões ativas e conversas anteriores. Consultar [DASHBOARD.md](DASHBOARD.md). Subworkflow n8n compartilhado e validação da IA real permanecem pendentes.
+
+## Decisão vigente — uso exclusivo da doutora (23/11/2026)
+
+O painel tem uma única titular: a Dra. Luciana. Não haverá equipe com login, perfil de editor, convites, cadastro de outras pessoas ou gestão de usuários. Login, recuperação de senha e sessões continuam protegidos. A conta original, credenciais e conteúdos devem ser preservados; contas legadas não recebem acesso. A tabela interna `panelOwner` identifica a titular, sem administração dessa titularidade pela interface ou API.
+
+Não implementar uma aprovação/liberação adicional de conteúdo para o n8n separada da ativação de versão já existente. Na etapa 3, a automação deverá consumir a versão ativa do painel, mantendo identificação da versão utilizada. Rascunhos, histórico e restauração continuam disponíveis. Esta decisão não ativa integrações externas nem envio de WhatsApp, que permanecem pendentes.
+
+Referências antigas a admin/editor e administração de acessos são históricas e foram substituídas por esta decisão. Não reintroduzir essas funcionalidades ou a liberação adicional sem nova solicitação explícita do usuário.
+
+
 Implementação em 11/11/2026, ambiente local Windows/Docker. Complementa [ETAPA_2_CONTEUDO.md](ETAPA_2_CONTEUDO.md) e [CONHECIMENTO_ASSISTENTE.md](CONHECIMENTO_ASSISTENTE.md).
 
 ## Decisão de escopo
@@ -26,7 +41,7 @@ Dois modos explícitos:
 1. **Demonstrativa, sem IA:** busca textual e seleção de resposta cadastrada, considerando as últimas perguntas. Não é uma avaliação de inteligência ou equivalência com o bot.
 2. **IA real, OpenAI:** usa a conexão configurada no backend. Sem configuração, retorna indisponibilidade e a opção fica desabilitada. Não há substituição silenciosa pelo modo demonstrativo.
 
-Até 50 conversas por usuário e 20 perguntas por conversa. Perguntas têm até 2000 caracteres; respostas, até 6000. É possível reabrir e excluir testes. Os testes ficam na tabela própria `simulation`; não existem destinatário, número WhatsApp, ferramenta de envio ou chamada n8n.
+O simulador não limita o número de conversas, perguntas ou envios por minuto. Cada mensagem aceita até 4.000 caracteres como no WhatsApp. A lista retorna a primeira mensagem e o histórico completo é carregado ao abrir. O envio aparece imediatamente e os pedidos seguem em ordem. A IA recebe o mesmo canal do WhatsApp. Não há envio externo pelo WhatsApp. O agendamento em Integrações permite escrita real no Google Agenda após confirmação. Mensagens enfileiradas antes de uma proposta voltam ao campo de texto para revisão.
 
 O motor recupera até cinco conteúdos ativos por busca textual, usando até as últimas três perguntas para seleção. A IA recebe as últimas 12 mensagens, conteúdos selecionados e regras da assistente. O painel mostra os conteúdos **fornecidos como contexto**, sem afirmar que o modelo utilizou todos. Encaminhamento explícito usa a mensagem configurada. Sem informações suficientes, as instruções pedem encaminhamento humano, sem inventar políticas, preços ou disponibilidade.
 
@@ -61,7 +76,7 @@ docker compose --env-file .env -f compose.yaml -f compose.dev.yaml up -d --no-bu
 
 Em `/configuracoes/integracoes`, o estado mostra presença da configuração e nome do modelo, sem exibir chave. **Não verifica saldo, acesso ao modelo ou conexão externa.** Neste desenvolvimento, chave e modelo continuam ausentes; nenhuma chamada paga foi realizada.
 
-O endpoint externo é fixo (`https://api.openai.com/v1/responses`), sem redirecionamento ou ferramentas, com timeout de 35 segundos, `store: false` e até 1800 tokens de saída. `store: false` não substitui as políticas de tratamento de dados do provedor. Quota persistida de dez solicitações reais por minuto/usuário, compartilhada entre simulador e sugestões. Erros externos não expõem headers, corpos, chaves ou mensagens internas.
+O endpoint externo é fixo (`https://api.openai.com/v1/responses`), sem redirecionamento ou ferramentas, com timeout de 35 segundos, `store: false` e até 1800 tokens de saída. `store: false` não substitui as políticas de tratamento de dados do provedor. A quota interna de dez solicitações por minuto é exclusiva de sugestões e propostas de ajuste. O provedor pode aplicar os próprios limites. Erros externos não expõem headers, corpos, chaves ou mensagens internas.
 
 ## API e migration
 
@@ -120,3 +135,7 @@ Conferência final no Docker de desenvolvimento: PostgreSQL, backend, frontend e
 - Etapa 3: exportar/inspecionar workflow real, consulta autenticada pelo n8n, subworkflow compartilhado e conexão oficial WhatsApp/Meta, preservando número/aplicativo.
 - Operação: VPS, DNS/HTTPS público, SMTP e backup externos, agendamento e alertas continuam pendentes.
 - Validação de artefatos novos de produção/migrador requer pedido explícito de build; esta rodada valida desenvolvimento, sem declarar prontidão de produção.
+
+## Situação da ativação e do teste lateral — 14/12/2026
+
+Revisão do rebranding confirmou no código: a ativação/restauração continua na API (`POST /content/versions` e `/restore`), mas não há mais tela que a acione — `/configuracoes/versoes` redireciona ao Início e `VersionsWorkspace` está sem rota. Salvar Respostas, Conhecimento, Assistente, regras ou ajustes grava apenas rascunhos; a versão ativa lida por `GET /automation/content` só muda por essa ativação. Os textos que mandavam “utilizar a ativação de versão existente” foram corrigidos para não apontar ação inacessível. O teste lateral dos editores usa cópia de todos os rascunhos salvos, não o formulário aberto; a interface agora diz isso. “Salvar = ativo” e o teste com edição não salva aguardam decisão: ver [PROPOSTA_SALVAR_ATIVO_E_TESTE_TEMPORARIO.md](PROPOSTA_SALVAR_ATIVO_E_TESTE_TEMPORARIO.md). Conteúdo ativo na API não significa atendimento WhatsApp ativo.

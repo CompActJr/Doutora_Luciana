@@ -1,5 +1,16 @@
 # Etapa 2 — painel de conteúdo
 
+Atualização de 15/12/2026: Respostas e Conhecimento são uma lista só, "O que ela sabe", sem estados de revisão. O texto abaixo é histórico; estado atual em [CONHECIMENTO_ASSISTENTE.md](CONHECIMENTO_ASSISTENTE.md).
+
+## Decisão vigente — uso exclusivo da doutora (23/11/2026)
+
+O painel tem uma única titular: a Dra. Luciana. Não haverá equipe com login, perfil de editor, convites, cadastro de outras pessoas ou gestão de usuários. Login, recuperação de senha e sessões continuam protegidos. A conta original, credenciais e conteúdos devem ser preservados; contas legadas não recebem acesso. A tabela interna `panelOwner` identifica a titular, sem administração dessa titularidade pela interface ou API.
+
+Não implementar uma aprovação/liberação adicional de conteúdo para o n8n separada da ativação de versão já existente. Na etapa 3, a automação deverá consumir a versão ativa do painel, mantendo identificação da versão utilizada. Rascunhos, histórico e restauração continuam disponíveis. Esta decisão não ativa integrações externas nem envio de WhatsApp, que permanecem pendentes.
+
+Referências antigas a admin/editor e administração de acessos são históricas e foram substituídas por esta decisão. Não reintroduzir essas funcionalidades ou a liberação adicional sem nova solicitação explícita do usuário.
+
+
 Início: 11/11/2026, horário de São Paulo. Escopo: [PLANO_DO_PROJETO.md](PLANO_DO_PROJETO.md).
 
 Atualização no mesmo dia: Base de conhecimento e Configurações da assistente foram implementadas no segundo incremento. Relatório específico em [CONHECIMENTO_ASSISTENTE.md](CONHECIMENTO_ASSISTENTE.md). As evidências do primeiro incremento abaixo permanecem como registro daquela rodada.
