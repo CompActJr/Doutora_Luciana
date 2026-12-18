@@ -39,3 +39,12 @@ test("produção exige origem HTTPS e configuração SMTP não pode ficar pela m
   assert.throws(() => readEnvironment({ ...base, SMTP_USER: "usuario" }), /SMTP_USER/);
   assert.equal(readEnvironment({ ...base, NODE_ENV: "production", APP_ORIGIN: "https://painel.example.invalid" }).NODE_ENV, "production");
 });
+
+test("token n8n opcional, com formato forte e validação sem exposição", () => {
+  const base = { DATABASE_URL: "postgresql://local:local@localhost/dra_app", BETTER_AUTH_SECRET: "a".repeat(64) };
+  assert.equal(readEnvironment({ ...base, N8N_SERVICE_TOKEN: "" }).N8N_SERVICE_TOKEN, undefined);
+  assert.equal(readEnvironment({ ...base, N8N_SERVICE_TOKEN: "b".repeat(64) }).N8N_SERVICE_TOKEN, "b".repeat(64));
+  for (const value of ["curto-privado", "a".repeat(257), "com espaço".repeat(6)]) {
+    assert.throws(() => readEnvironment({ ...base, N8N_SERVICE_TOKEN: value }), (error: Error) => error.message.includes("N8N_SERVICE_TOKEN") && !error.message.includes(value));
+  }
+});

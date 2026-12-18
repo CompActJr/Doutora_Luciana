@@ -1,5 +1,25 @@
 # Rebranding — etapa 1
 
+## Complemento funcional — status da agenda, 15/12/2026
+
+Os filtros anteriormente indisponíveis agora usam a situação administrativa
+persistida pela API: aguardando, confirmada, cancelada, não compareceu e sem
+status. Desktop e celular têm a mesma seleção; o Início apresenta o mesmo dado.
+Eventos antigos não são classificados por inferência. Editor protege alterações
+e solicita revisão da confirmação ao reagendar; estado da ocorrência é vinculado
+ao horário no Google. Esta entrega foi solicitada além do rebranding visual e
+inclui backend/contratos. Substitui as pendências históricas abaixo referentes
+à ausência desses campos de status, sem acrescentar telefone/paciente estruturado.
+Revisão posterior no mesmo dia: Concluídas foi retirada a pedido do usuário.
+Verde/amarelo/vermelho/roxo/cinza identificam as cinco situações nos filtros,
+contadores, selos e eventos. Cancelar mantém o registro e libera o horário;
+reativar exige horário livre. Estilos centralizados em `appointmentStatusStyles`.
+
+Typecheck/lint aprovados; 10 verificações de navegador direcionadas passaram em
+320–1440px, com contraste medido e provedor Google fictício. Capturas de Agenda e
+Início com os novos estados foram inspecionadas. Relatório completo e limitações
+em [../docs/AGENDA_GOOGLE.md](../docs/AGENDA_GOOGLE.md).
+
 Implementado em 09/12/2026. Referência: `docs/design/HANDOFF.md`, seção 6,
 etapa 1, e `docs/design/screens/00-guia-de-estilo.png`.
 
@@ -799,3 +819,98 @@ As verificações de acessibilidade cobrem teclado, foco, rótulos e alvos nos
 fluxos testados, sem constituir auditoria WCAG completa. Sem build, chamada
 OpenAI paga, envio WhatsApp, alteração de credenciais ou remoção de volumes.
 Castilho deve permanecer parado.
+
+## Rodada de correções pós-revisão — 14/12/2026
+
+Origem: `docs/PROMPT_REVISAO_CORRECOES_REBRANDING.md`. Cada hipótese foi
+verificada no código antes da correção. Sem commits nesta rodada; alterações
+anteriores do workspace foram preservadas e não revertidas.
+
+### Situação por ponto
+
+| Ponto | Situação | Evidência |
+|---|---|---|
+| 1. Salvar = conteúdo ativo | **Aguardando decisão** | Confirmado: salvar altera só rascunhos; a automação lê apenas a versão ativa; ativação existe só na API (`POST /api/v1/content/versions`), sem rota acessível no painel (`/configuracoes/versoes` redireciona). Texto enganoso do ajuste no simulador corrigido. Proposta em `docs/PROPOSTA_SALVAR_ATIVO_E_TESTE_TEMPORARIO.md`. Não resolvido. |
+| 2. Teste lateral / prévia do Assistente | **Aguardando decisão** | Confirmado: o teste lateral usa a cópia de todos os rascunhos salvos, não o item aberto nem alterações não salvas; a prévia do Assistente é estática. Textos corrigidos para dizer isso; contrato temporário proposto no mesmo documento. Não resolvido. |
+| 3. Totais das abas de Atendimento | **Corrigido** (reproduzido) | `AttendanceHeading` buscava totais só na montagem. Agora recarrega por `countsKey` após salvar, duplicar, desativar/reativar e nova tentativa; leitura antiga é abortada; falha mostra "—". Reprodução: com dependências `[]` o teste novo expira; com a correção passa. |
+| 4. Contraste de `ink-muted` | **Corrigido no escopo varrido** | Texto de apoio sobre marfim, pedra, chat e navy-50 passou a `ink-soft` (#4F5D69): placeholders, `--muted-foreground`, `--text-muted`, `.eyebrow`, subtítulos do Teste rápido, dicas do Assistente, cabeçalhos da Agenda e domingo na semana selecionada. `ink-muted` permanece só para texto sobre branco e decoração (`--text-faint`, horas da grade com `aria-hidden`). Não é auditoria WCAG completa. |
+| 5. Lint | **Corrigido** | 1 erro + 3 avisos → 0. `versions-workspace` carrega no efeito com guarda de desmontagem; PostCSS exporta objeto nomeado; login usa `router.replace` + `router.refresh`; logout usa `window.location.replace("/login")` (navegação completa intencional para descartar o cache do roteador e o estado da sessão encerrada; `replace` retira a página protegida do histórico). Nenhuma regra desativada. |
+
+### Arquivos e comportamento antes/depois
+
+- `src/components/content/attendance-parts.tsx`, `attendance-editor.tsx`,
+  `responses/response-workspace.tsx`, `knowledge/knowledge-workspace.tsx`,
+  `app/attendance-nav.tsx`: totais ficavam congelados até recarregar a página;
+  agora acompanham cada mutação, sem sobrescrita por resposta antiga e sem
+  zero fictício em falha. Totais são globais (itens ativos), não da página ou
+  do filtro.
+- `src/components/simulator/adjustment-panel.tsx`: antes mandava "utilizar a
+  ativação de versão existente", inexistente na interface; agora informa que a
+  versão ativa não muda ao salvar e que a ativação ainda não está no painel.
+- `src/components/content/content-test-panel.tsx` e
+  `assistant/assistant-workspace.tsx`: antes sugeriam testar "este item" e
+  avaliar o tom na prévia; agora dizem que a conversa usa todos os rascunhos
+  salvos, que alterações não salvas não entram e que a prévia do Assistente é
+  estática.
+- `src/app/globals.css`, `src/components/app/month-calendar.tsx`,
+  `src/components/calendar/agenda-views.tsx`, `content/attendance-parts.tsx`:
+  troca semântica para `ink-soft` onde `ink-muted` ficava abaixo de 4,5:1.
+- `src/components/content/versions-workspace.tsx` (legado sem rota),
+  `postcss.config.mjs`, `src/components/auth/auth-form.tsx`,
+  `src/components/auth/logout-button.tsx`: correções de lint pela causa.
+- Testes novos: `tests/contrast.mjs` (cálculo e varredura renderizada),
+  `tests/contrast-browser-checks.mjs` (flag `--contrast`),
+  `tests/attendance-counts-checks.mjs`; ampliados `tests/run-browser.mjs`,
+  `tests/design-browser-checks.mjs` (logout: `/api/v1/me` 401, voltar no
+  histórico e rotas protegidas levam ao login sem conteúdo anterior) e
+  `tests/calendar-rebrand-checks.mjs` (contraste da Agenda conectada).
+- Documentação: `docs/PROPOSTA_SALVAR_ATIVO_E_TESTE_TEMPORARIO.md` (novo),
+  seção de 14/12/2026 em `docs/VERSOES_SIMULADOR_IA.md`, regra de contraste em
+  `frontend/AGENTS.md`.
+
+### Comandos e resultados (14/12/2026, host Windows, Playwright 1.63/Chromium já instalados)
+
+| Comando | Resultado |
+|---|---|
+| `corepack pnpm --filter @dra/frontend run lint` | 0 erros, 0 avisos (antes: 1 erro, 3 avisos) |
+| `corepack pnpm --filter @dra/frontend run typecheck` | aprovado |
+| `corepack pnpm --filter @dra/frontend test` | 50 verificações aprovadas, incluindo 5 de totais, logout e contraste (2090 combinações renderizadas, 37 estados, 1440/390px, 0 falhas) |
+| `corepack pnpm --filter @dra/frontend test -- --contrast` | aprovado: 1207 combinações, 37 estados, 0 falhas, 0 sobre degradê |
+| `corepack pnpm --filter @dra/frontend test -- --calendar` | aprovado, incluindo contraste da Agenda conectada em 618 combinações |
+| `node frontend/tests/rebrand-visual-report.mjs` | relatório regenerado, 13 pares verificados |
+
+A primeira execução completa falhou em duas verificações novas e expôs
+problemas reais, corrigidos antes da reexecução: cabeçalhos da Agenda e domingo
+da semana selecionada a 3,95–4,17:1; e a ordem de teclado testada a partir de
+um clique no título, pois o painel de Teste rápido não move o foco ao abrir.
+Resultados detalhados de contraste ficam em `.next/contrast-review/` (fora do
+versionamento). Bancos temporários `dra_auth_test_ui_*`, provedores fictícios.
+
+### Pendências e limites
+
+- Pontos 1 e 2 dependem de decisão; nada foi alterado no backend ou nas
+  migrations. A instrução "salvar = ativo" continua não atendida.
+- O Teste rápido no celular ocupa a tela, mas não é diálogo modal nem move o
+  foco ao abrir (comportamento anterior, não alterado nesta rodada).
+- `versions-workspace.tsx` não tem rota; a correção foi verificada por lint e
+  typecheck, não em navegador.
+- A varredura de contraste cobre os estados listados nos testes; texto sobre
+  degradê ou imagem é registrado como desconhecido, e outros estados (por
+  exemplo, menus abertos não percorridos) não foram medidos. Não constitui
+  auditoria WCAG completa.
+- Sem build, OpenAI paga, Google real, WhatsApp ou alteração de volumes.
+
+### Atualização do mesmo dia — ponto 1 implementado
+
+O usuário aprovou “salvar = em uso”. Situação do ponto 1: **implementado,
+validado localmente**. Toda gravação de conteúdo publica a base
+salva como nova versão imutável na mesma transação (`saveAndPublish`). Textos
+da interface passaram de “rascunho” para “salvo e em uso”, indicando quando um
+item fica fora do atendimento por não estar Revisado. Typecheck, lint e testes
+unitários aprovados. Com o Docker ligado: `test:integration` 89 aprovados e 2
+pulados (SMTP/n8n reais), incluindo `save-publishes.test.ts`; `frontend test`
+50 verificações e `--calendar` aprovados. Testes antigos que esperavam
+"rascunho separado" foram atualizados. `test:dashboard:browser` (runner antigo em
+`scripts/testing`) falha em `.dashboard-connections`, classe que nenhum
+componente usa desde o rebranding do Início: falha preexistente, coberta pela
+suíte nova (`frontend test`).

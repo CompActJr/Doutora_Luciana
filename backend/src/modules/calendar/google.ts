@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Appointment, CalendarChoice } from "@dra/contracts";
 import { AccessError } from "../users/service.js";
 import { validTimeZone } from "./time.js";
+import { readAppointmentStatus } from "./appointment-status.js";
 
 export const calendarScopes = ["openid", "email", "https://www.googleapis.com/auth/calendar.calendarlist.readonly", "https://www.googleapis.com/auth/calendar.events"];
 const choiceSchema = z.object({ id: z.string(), summary: z.string(), timeZone: z.string(), accessRole: z.string(), primary: z.boolean().optional() });
@@ -11,7 +12,13 @@ export const googleEventSchema = z.object({ id: z.string(), etag: z.string(), su
   attendees: z.array(z.object({ email: z.string().optional() })).optional(), extendedProperties: z.object({ private: z.record(z.string(), z.string()).optional() }).optional(),
 });
 export type GoogleEvent = z.infer<typeof googleEventSchema>;
+function parseGoogleEvent(value: unknown): GoogleEvent {
+  const removed = z.object({ id: z.string(), status: z.literal("cancelled"), etag: z.string().optional() }).safeParse(value);
+  if (removed.success) return { ...removed.data, etag: removed.data.etag ?? "", start: {}, end: {} };
+  return googleEventSchema.parse(value);
+}
 export type GoogleEventBody = { id?: string; summary: string; description: string; start: { dateTime: string; timeZone: string }; end: { dateTime: string; timeZone: string }; extendedProperties?: { private: Record<string, string> } };
+export type GoogleEventPatch = Partial<Omit<GoogleEventBody, "id" | "extendedProperties">> & { transparency?: "transparent" | "opaque"; extendedProperties?: { private: Record<string, string | null> } };
 export type GoogleCalendarProvider = {
   exchange: (code: string, verifier: string, redirectUri: string) => Promise<{ refreshToken: string; email: string }>;
   refresh: (refreshToken: string) => Promise<{ accessToken: string; expiresIn: number }>;
@@ -21,7 +28,7 @@ export type GoogleCalendarProvider = {
   events: (token: string, id: string, start: string, end: string) => Promise<GoogleEvent[]>;
   event: (token: string, calendarId: string, id: string) => Promise<GoogleEvent>;
   insert: (token: string, id: string, input: GoogleEventBody) => Promise<GoogleEvent>;
-  update: (token: string, calendarId: string, id: string, etag: string, input: GoogleEventBody) => Promise<GoogleEvent>;
+  update: (token: string, calendarId: string, id: string, etag: string, input: GoogleEventPatch) => Promise<GoogleEvent>;
   remove: (token: string, calendarId: string, id: string, etag: string) => Promise<void>;
 };
 export class CalendarAuthError extends AccessError {
@@ -29,7 +36,7 @@ export class CalendarAuthError extends AccessError {
 }
 export function publicAppointment(event: GoogleEvent): Appointment {
   return { id: event.id, etag: event.etag, title: event.summary || "Ocupado", notes: event.description || "", start: event.start.dateTime ?? event.start.date ?? "", end: event.end.dateTime ?? event.end.date ?? "", allDay: Boolean(event.start.date), recurring: Boolean(event.recurringEventId), transparent: event.transparency === "transparent",
-    editable: Boolean(event.start.dateTime && event.end.dateTime) && !event.locked && !(event.attendees?.length) && (!event.eventType || event.eventType === "default") && (event.description?.length ?? 0) <= 2000 && (event.summary?.length ?? 0) <= 120 };
+    ...(event.extendedProperties?.private?.draPatientKey ? {whatsappLinked:true} : {}), ...readAppointmentStatus(event), editable: event.status !== "cancelled" && Boolean(event.start.dateTime && event.end.dateTime) && !event.locked && !(event.attendees?.length) && (!event.eventType || event.eventType === "default") && (event.description?.length ?? 0) <= 2000 && (event.summary?.length ?? 0) <= 120 };
 }
 export function createGoogleCalendarProvider(clientId: string, clientSecret: string, transport: typeof fetch = fetch): GoogleCalendarProvider {
   async function response(url: string, options: RequestInit = {}) {
@@ -93,12 +100,12 @@ export function createGoogleCalendarProvider(clientId: string, clientSecret: str
       const items: GoogleEvent[] = []; let next: string | undefined;
       for (let page = 0; page < 5; page++) {
         const query = new URLSearchParams({ timeMin: start, timeMax: end, singleEvents: "true", orderBy: "startTime", showDeleted: "false", maxResults: "2500", ...(next ? { pageToken: next } : {}) });
-        const value = z.object({ items: z.array(googleEventSchema).default([]), nextPageToken: z.string().optional() }).parse(await json(`${path(id)}?${query}`, { headers: headers(token) }));
-        items.push(...value.items.filter((event) => event.status !== "cancelled")); next = value.nextPageToken; if (!next) return items;
+        const value = z.object({ items: z.array(z.unknown()).default([]), nextPageToken: z.string().optional() }).parse(await json(`${path(id)}?${query}`, { headers: headers(token) }));
+        items.push(...value.items.map(parseGoogleEvent).filter((event) => event.status !== "cancelled")); next = value.nextPageToken; if (!next) return items;
       }
       throw new AccessError(503, "O período contém eventos demais. Selecione um período menor.");
     },
-    async event(token, calendarId, id) { return googleEventSchema.parse(await json(path(calendarId, id), { headers: headers(token) })); },
+    async event(token, calendarId, id) { return parseGoogleEvent(await json(path(calendarId, id), { headers: headers(token) })); },
     async insert(token, id, input) { return googleEventSchema.parse(await json(`${path(id)}?sendUpdates=none`, { method: "POST", headers: headers(token), body: JSON.stringify(input) })); },
     async update(token, calendarId, id, etag, input) { return googleEventSchema.parse(await json(`${path(calendarId, id)}?sendUpdates=none`, { method: "PATCH", headers: { ...headers(token), "If-Match": etag }, body: JSON.stringify(input) })); },
     async remove(token, calendarId, id, etag) { await response(`${path(calendarId, id)}?sendUpdates=none`, { method: "DELETE", headers: { ...headers(token), "If-Match": etag } }); },

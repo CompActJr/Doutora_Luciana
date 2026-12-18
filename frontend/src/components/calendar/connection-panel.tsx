@@ -1,31 +1,26 @@
 "use client";
-import { useCallback, useEffect, useId, useState } from "react";
+
+import { useFeedback } from "@/components/ui/feedback";
+import { useId, useState } from "react";
 import type { CalendarChoice, CalendarStatus } from "@dra/contracts";
 import { calendarRequest } from "@/lib/calendar";
+import { useCachedResource } from "@/lib/cached-resource";
 import Image from "next/image";
 import { StatusBadge } from "@/components/app/status-badge";
 import { Check } from "lucide-react";
 
 export function useCalendarStatus() {
-  const [status, setStatus] = useState<CalendarStatus | null>(null);
-  const [error, setError] = useState("");
-  const reload = useCallback(async () => { const value = await calendarRequest<CalendarStatus>("/status"); setStatus(value); setError(""); return value; }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    calendarRequest<CalendarStatus>("/status", { signal: controller.signal })
-      .then(value => { if (!controller.signal.aborted) { setStatus(value); setError(""); } })
-      .catch((error: Error) => { if (!controller.signal.aborted) setError(error.message); });
-    return () => controller.abort();
-  }, []);
-  return { status, error, reload };
+  // Cache compartilhado (5 min, só com o painel em uso); ações na agenda invalidam.
+  const resource = useCachedResource("calendar-status", () => calendarRequest<CalendarStatus>("/status"), { keepPrevious: true });
+  return { status: resource.data ?? null, error: resource.error ?? "", reload: resource.refresh };
 }
 export function CalendarConnectionPanel({ status, reload, disabled = false, integration = false }: { status: CalendarStatus | null; reload: () => Promise<unknown>; disabled?: boolean; integration?: boolean }) {
   const selectId = useId();
   const [busy, setBusy] = useState(false);
   const [choices, setChoices] = useState<CalendarChoice[] | null>(null);
   const [selected, setSelected] = useState("");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useFeedback("error");
+  const [notice, setNotice] = useFeedback("success");
   const inactive = busy || disabled;
   async function connect() {
     setBusy(true); setError("");

@@ -6,15 +6,25 @@ import type { createDatabase } from "../../plugins/database.js";
 import type { Simulation } from "../../generated/prisma/client.js";
 import type { AiProvider } from "../ai/provider.js";
 import { respond } from "../ai/engine.js";
+import type { Environment } from "../../config/env.js";
+import type { GoogleCalendarProvider } from "../calendar/google.js";
+import { conversationWindowMs, createScheduling } from "../automation/scheduling.js";
+import { withoutBookingLinks } from "../ai/booking-links.js";
+import { calendarTurn, proposalKey } from "./calendar.js";
+import { registerAdjustmentRoutes } from "./adjustments.js";
 import { AccessError } from "../users/service.js";
 import { contentId, contentRevision, parseContent } from "../content/validation.js";
 import { concurrencyError, fingerprint, readSnapshot, snapshotFromJson } from "../content/versions.js";
 
-type Services = { database: ReturnType<typeof createDatabase>; currentUser: (request: FastifyRequest) => Promise<{ id: string }>; provider?: AiProvider };
-const publicConversation = ({ snapshot: _snapshot, userId: _owner, processingToken: _token, processingUntil: _until, ...publicFields }: Simulation) => publicFields;
+type Services = { database: ReturnType<typeof createDatabase>; currentUser: (request: FastifyRequest) => Promise<{ id: string }>; provider?: AiProvider; env: Environment; google?: GoogleCalendarProvider };
+type StoredMessage = SimulationMessage & { startsWindow?: boolean };
+const publicConversation = ({ snapshot: _snapshot, userId: _owner, processingToken: _token, processingUntil: _until, messages, ...publicFields }: Simulation) => ({
+  ...publicFields, messages: (messages as StoredMessage[]).map(({ startsWindow: _window, ...message }) => message),
+});
 const suggestionsSchema = z.strictObject({ suggestions: z.array(z.string().trim().min(1).max(6000)).min(1).max(3) });
 
-export async function registerSimulationRoutes(app: FastifyInstance, { database, currentUser, provider }: Services) {
+export async function registerSimulationRoutes(app: FastifyInstance, { database, currentUser, provider, env, google }: Services) {
+  const calendar = createScheduling(database, env, google, "simulador");
   async function quota(userId: string) {
     const rows = await database.$queryRaw<{ count: number }[]>`INSERT INTO "ai_request_window" ("userId", "startedAt", "count") VALUES (${userId}, CURRENT_TIMESTAMP, 1)
       ON CONFLICT ("userId") DO UPDATE SET
@@ -27,14 +37,19 @@ export async function registerSimulationRoutes(app: FastifyInstance, { database,
     if (!provider) throw new AccessError(503, "Configure a conexão OpenAI no servidor para usar IA real.");
     return provider;
   };
+  await registerAdjustmentRoutes(app, { database, currentUser, provider, quota });
   app.get("/api/v1/ai/status", async (request) => {
     await currentUser(request);
-    return { available: Boolean(provider), model: provider?.model ?? null, whatsappEnabled: false };
+    return { available: Boolean(provider), model: provider?.model ?? null, whatsappEnabled: false, simulationCalendar: Boolean((await database.automationSettings.findUnique({ where: { id: "clinic" }, select: { schedulingEnabled: true } }))?.schedulingEnabled) };
   });
   app.get("/api/v1/simulations", async (request) => {
     const user = await currentUser(request);
-    const items = await database.simulation.findMany({ where: { userId: user.id }, orderBy: { updatedAt: "desc" }, take: 50 });
-    return { items: items.map(publicConversation) };
+    // O histórico usa apenas a primeira mensagem. A conversa completa é aberta pelo ID.
+    const items = await database.$queryRaw`SELECT "id", "mode", "versionId", "fingerprint", "revision", "createdAt", "updatedAt",
+      CASE WHEN "messages"->0 IS NULL THEN '[]'::jsonb
+        ELSE jsonb_build_array(("messages"->0) - 'startsWindow') END AS "messages"
+      FROM "simulation" WHERE "userId" = ${user.id} ORDER BY "updatedAt" DESC, "id" DESC`;
+    return { items };
   });
   app.get("/api/v1/simulations/:id", async (request) => {
     const user = await currentUser(request);
@@ -48,9 +63,6 @@ export async function registerSimulationRoutes(app: FastifyInstance, { database,
     const input = parseContent(z.strictObject({ mode: z.enum(["demo", "openai"]), versionId: z.uuid().nullable() }), request.body);
     if (input.mode === "openai") requireProvider();
     const conversation = await database.$transaction(async (tx) => {
-      // Serialize creations per user, including requests from different browser tabs.
-      await tx.$queryRaw`SELECT "id" FROM "user" WHERE "id" = ${user.id} FOR UPDATE`;
-      if (await tx.simulation.count({ where: { userId: user.id } }) >= 50) throw new AccessError(409, "Remova uma conversa de teste antes de criar outra (limite de 50).");
       const version = input.versionId ? await tx.contentVersion.findUnique({ where: { id: input.versionId } }) : null;
       if (input.versionId && !version) throw new AccessError(404, "Versão não encontrada.");
       const snapshot = version ? snapshotFromJson(version.snapshot) : await readSnapshot(tx);
@@ -65,37 +77,58 @@ export async function registerSimulationRoutes(app: FastifyInstance, { database,
     const { id } = parseContent(contentId, request.params);
     const result = await database.simulation.deleteMany({ where: { id, userId: user.id, OR: [{ processingToken: null }, { processingUntil: { lt: new Date() } }] } });
     if (!result.count) throw new AccessError(409, "Conversa indisponível ou processando uma resposta.");
+    await database.automationSession.deleteMany({ where: { key: proposalKey(id) } });
     return { success: true };
   });
   app.post("/api/v1/simulations/:id/messages", async (request) => {
     const user = await currentUser(request);
     const { id } = parseContent(contentId, request.params);
-    const input = parseContent(z.strictObject({ content: z.string().trim().min(1).max(2000), revision: contentRevision, requestId: z.uuid() }), request.body);
+    const input = parseContent(z.strictObject({ content: z.string().trim().min(1).max(4000), revision: contentRevision, requestId: z.uuid() }), request.body);
     const conversation = await database.simulation.findFirst({ where: { id, userId: user.id } });
     if (!conversation) throw new AccessError(404, "Conversa não encontrada.");
-    const messages = conversation.messages as SimulationMessage[];
+    const messages = conversation.messages as StoredMessage[];
     const prior = messages.find((item) => item.requestId === input.requestId);
     if (prior) {
       if (prior.content !== input.content) throw new AccessError(409, "Este identificador já foi usado para outra mensagem.");
       return { simulation: publicConversation(conversation) };
     }
-    if (messages.length >= 40) throw new AccessError(409, "Limite de 20 perguntas por conversa. Inicie outra simulação.");
     const token = randomUUID();
-    const claim = await database.simulation.updateMany({ where: { id, userId: user.id, revision: input.revision, OR: [{ processingToken: null }, { processingUntil: { lt: new Date() } }] }, data: { processingToken: token, processingUntil: new Date(Date.now() + 90_000) } });
+    // Reservar o processamento ou falhar não renova a janela da última resposta.
+    const claim = await database.simulation.updateMany({ where: { id, userId: user.id, revision: input.revision, OR: [{ processingToken: null }, { processingUntil: { lt: new Date() } }] }, data: { processingToken: token, processingUntil: new Date(Date.now() + 90_000), updatedAt: conversation.updatedAt } });
     if (!claim.count) throw new AccessError(409, "Conversa atualizada ou processando uma resposta. Reabra antes de continuar.");
     try {
-      if (conversation.mode === "openai") { requireProvider(); await quota(user.id); }
-      const next: SimulationMessage[] = [...messages, { role: "user", content: input.content, requestId: input.requestId }];
-      const answer = await respond(snapshotFromJson(conversation.snapshot), next, conversation.mode as "demo" | "openai", provider);
+      const inactive = Date.now() - conversation.updatedAt.getTime() >= conversationWindowMs;
+      const next: StoredMessage[] = [...messages, { role: "user", content: input.content, requestId: input.requestId, ...(inactive && { startsWindow: true }) }];
+      // A cópia original continua disponível para auditoria e versões históricas.
+      const snapshot = withoutBookingLinks(conversation.mode === "openai" && !conversation.versionId
+        ? await database.$transaction(tx => readSnapshot(tx), { isolationLevel: "RepeatableRead" })
+        : snapshotFromJson(conversation.snapshot));
+      const where = { id, userId: user.id, processingToken: token, revision: input.revision };
+      const windowStart = next.map(message => message.startsWindow).lastIndexOf(true);
+      const turn = conversation.mode === "openai"
+        ? await calendarTurn(database, calendar, requireProvider(), snapshot, next.slice(Math.max(0, windowStart)), id, user.id, async tx => {
+            const actor = await currentUser(request);
+            if (actor.id !== user.id || !await tx.simulation.findFirst({ where: { ...where, processingUntil: { gt: new Date() } }, select: { id: true } })) {
+              throw new AccessError(403, "Conversa indisponível. Atualize o painel.");
+            }
+          })
+        : { answer: await respond(snapshot, next, conversation.mode as "demo" | "openai", provider), pending: undefined };
       await currentUser(request);
-      const result = await database.simulation.updateMany({ where: { id, userId: user.id, processingToken: token, revision: input.revision }, data: { messages: JSON.parse(JSON.stringify([...next, answer])), revision: { increment: 1 }, processingToken: null, processingUntil: null } });
-      if (!result.count) throw new AccessError(409, "A conversa mudou. Reabra para continuar.");
+      await database.$transaction(async tx => {
+        const result = await tx.simulation.updateMany({ where, data: { messages: JSON.parse(JSON.stringify([...next, turn.answer])), revision: { increment: 1 }, processingToken: null, processingUntil: null } });
+        if (!result.count) throw new AccessError(409, "A conversa mudou. Reabra para continuar.");
+        if (conversation.mode === "openai") {
+          const key = proposalKey(id);
+          await tx.automationSession.deleteMany({ where: { OR: [{ key }, { key: { startsWith: "simulation:" }, expiresAt: { lt: new Date() } }] } });
+          if (turn.pending) await tx.automationSession.create({ data: { key, pending: turn.pending, expiresAt: new Date(turn.pending.expiresAt) } });
+        }
+      });
       return { simulation: publicConversation(await database.simulation.findUniqueOrThrow({ where: { id } })) };
     } catch (error) {
       if (error instanceof AccessError) throw error;
-      throw new AccessError(503, "Não foi possível gerar a resposta. As mensagens anteriores foram preservadas.");
+      throw new AccessError(503, conversation.mode === "openai" ? "Não foi possível confirmar o resultado. Confira a agenda antes de tentar novamente." : "Não foi possível gerar a resposta. As mensagens anteriores foram preservadas.");
     } finally {
-      await database.simulation.updateMany({ where: { id, processingToken: token }, data: { processingToken: null, processingUntil: null } });
+      await database.simulation.updateMany({ where: { id, processingToken: token }, data: { processingToken: null, processingUntil: null, updatedAt: conversation.updatedAt } });
     }
   });
   app.post("/api/v1/responses/:id/variations", async (request) => {

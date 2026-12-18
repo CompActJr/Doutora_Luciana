@@ -47,7 +47,7 @@ export function MonthCalendar({ month, selected, today, counts = {}, week, onSel
             onSelect(next);
             requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>(`[data-date="${next}"]`)?.focus());
           }}
-          className={cn("relative flex min-h-11 min-w-0 cursor-pointer items-center justify-center rounded-field text-xs font-semibold text-ink hover:bg-navy-50 md:min-h-9", compact && "md:min-h-8", sunday && "text-ink-muted", week && date >= week.from && date <= week.to && "bg-stone-100", current && "bg-gold-500 text-navy-900 hover:bg-gold-100", active && "bg-navy-900 text-white hover:bg-navy-800")}>
+          className={cn("relative flex min-h-11 min-w-0 cursor-pointer items-center justify-center rounded-field text-xs font-semibold text-ink hover:bg-navy-50 md:min-h-9", compact && "md:min-h-8", sunday && "text-ink-soft", week && date >= week.from && date <= week.to && "bg-stone-100", current && "bg-gold-500 text-navy-900 hover:bg-gold-100", active && "bg-navy-900 text-white hover:bg-navy-800")}>
           {index + 1}{count > 0 && <span aria-hidden="true" className="absolute bottom-1 size-1 rounded-full bg-gold-500" />}
         </button>;
       })}

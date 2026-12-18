@@ -21,9 +21,35 @@ export async function runDesignBrowserChecks({ page, database, root, login, navi
     await page.goto(`http://localhost:3100/${route}`);
     for (const width of [320, 390, 768, 1440]) { await page.setViewportSize({ width, height: 844 }); await noOverflow(route); }
   }
-  pass("Acesso e recuperação responsivos; mostrar/ocultar senha funciona sem alterar o valor");
+  pass("Login responsivo e redirecionamentos; mostrar/ocultar senha funciona sem alterar o valor");
 
   await page.setViewportSize({ width: 1440, height: 900 }); await login("admin");
+  for (const width of [901, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const collapsed of [true, false]) {
+      const toggle = page.getByRole("button", { name: collapsed ? "Recolher menu lateral" : "Expandir menu lateral", exact: true });
+      await toggle.focus(); await toggle.press("Enter");
+      await page.waitForFunction((expected) => Math.abs(document.querySelector(".panel-sidebar").getBoundingClientRect().width - expected) < 1, collapsed ? 80 : 232);
+      const sidebar = await page.locator(".panel-sidebar").boundingBox();
+      const button = await page.locator(".sidebar-toggle").boundingBox();
+      const main = await page.locator("#panel-content").boundingBox();
+      assert.equal(sidebar.x, 0); assert.equal(sidebar.y, 0); assert.equal(sidebar.height, 900);
+      assert.ok(Math.abs(button.x + button.width / 2 - sidebar.width) <= 1, "Seta centralizada na divisória");
+      assert.ok(Math.abs(button.y + button.height / 2 - 450) <= 1, "Seta centralizada na altura");
+      assert.ok(main.x >= sidebar.x + sidebar.width - 1, "Conteúdo acompanha a lateral sem sobreposição");
+      await noOverflow(`menu lateral/${width}/${collapsed}`);
+    }
+  }
+  await page.getByRole("button", { name: "Recolher menu lateral", exact: true }).click();
+  await navigate("Integrações", "/configuracoes/integracoes");
+  await page.reload();
+  await page.getByRole("button", { name: "Expandir menu lateral", exact: true }).waitFor();
+  await page.waitForFunction(() => Math.abs(document.querySelector(".panel-sidebar").getBoundingClientRect().width - 80) < 1);
+  await shot("sidebar-collapsed-desktop");
+  await navigate("Respostas", "/respostas");
+  await page.getByRole("button", { name: "Expandir menu lateral", exact: true }).click();
+  await page.waitForFunction(() => Math.abs(document.querySelector(".panel-sidebar").getBoundingClientRect().width - 232) < 1);
+  pass("Lateral encostada, seta no centro da divisória, teclado, conteúdo adaptável e preferência preservada após recarregar");
   await page.getByRole("button", { name: /Primeira consulta fictícia/ }).click();
   await page.getByLabel("Resposta-base", { exact: true }).waitFor();
   await shot("responses-desktop");
@@ -55,7 +81,7 @@ export async function runDesignBrowserChecks({ page, database, root, login, navi
   await page.getByRole("link", { name: "Mais", exact: true }).click();
   assert.equal(new URL(page.url()).pathname, "/respostas");
   await page.getByRole("button", { name: "Salvar rascunho", exact: true }).click();
-  await page.getByRole("status").filter({ hasText: "Rascunho salvo" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "Resposta salva" }).waitFor();
   assert.equal((await database.responseTemplate.findFirstOrThrow()).answer, "Texto fictício ainda não salvo.");
   await shot("responses-mobile-editor");
   pass("Filtros rápidos/avançados, abas, salvamento e proteção de rascunho na navegação inferior");
@@ -112,7 +138,7 @@ export async function runDesignBrowserChecks({ page, database, root, login, navi
   await page.setViewportSize({ width: 1440, height: 900 }); await shot("simulator-desktop");
   pass("Simulador móvel alterna histórico/conversa; resposta demonstrativa persistida e identificada");
 
-  const routes = [["Respostas", "/respostas"], ["Base de conhecimento", "/conhecimento"], ["Assistente", "/assistente"], ["Simulador", "/simulador"], ["Versões e histórico", "/configuracoes/versoes"], ["Integrações", "/configuracoes/integracoes"], ["Usuários e acessos", "/configuracoes/usuarios"], ["Agenda de consultas", "/agenda"]];
+  const routes = [["Respostas", "/respostas"], ["Base de conhecimento", "/conhecimento"], ["Assistente", "/assistente"], ["Simulador", "/simulador"], ["Versões e histórico", "/configuracoes/versoes"], ["Integrações", "/configuracoes/integracoes"], ["Agenda de consultas", "/agenda"]];
   for (const [name, route] of routes) {
     await page.setViewportSize({ width: 1440, height: 900 }); await navigate(name, route);
     await page.getByRole("heading", { level: 1 }).waitFor();
@@ -120,17 +146,17 @@ export async function runDesignBrowserChecks({ page, database, root, login, navi
     await page.setViewportSize({ width: 390, height: 844 }); await shot(`${route.split("/").at(-1)}-mobile`);
     await page.setViewportSize({ width: 1440, height: 900 }); await shot(`${route.split("/").at(-1)}-desktop`);
   }
-  pass("Oito áreas sem overflow em 320/390/768/1024/1440px, com capturas desktop/celular");
+  pass("Sete áreas sem overflow em 320/390/768/1024/1440px, com capturas desktop/celular");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("link", { name: "Mais", exact: true }).click();
-  await page.getByRole("link", { name: "Usuários e acessos", exact: true }).waitFor(); await shot("more-mobile");
+  assert.equal(await page.getByRole("link", { name: "Usuários e acessos", exact: true }).count(), 0); await shot("more-mobile");
   await page.getByRole("button", { name: "Sair", exact: true }).click(); await page.waitForURL("**/login");
-  await login("editor"); await page.getByRole("link", { name: "Mais", exact: true }).click();
+  await login("admin"); await page.getByRole("link", { name: "Mais", exact: true }).click(); await page.waitForURL("**/mais"); await page.getByRole("link", { name: "Agenda de consultas", exact: true }).waitFor();
   assert.equal(await page.getByRole("link", { name: "Usuários e acessos", exact: true }).count(), 0);
-  assert.equal(await page.getByRole("link", { name: "Agenda de consultas", exact: true }).count(), 0);
-  assert.equal(await page.evaluate(async () => (await fetch("/api/v1/calendar/status")).status), 403);
+  assert.equal(await page.getByRole("link", { name: "Agenda de consultas", exact: true }).count(), 1);
+  assert.equal(await page.evaluate(async () => (await fetch("/api/v1/calendar/status")).status), 200);
   await page.getByRole("link", { name: "Integrações", exact: true }).click();
   await page.getByRole("button", { name: "Publicar no WhatsApp", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Publicar no WhatsApp", exact: true }).isDisabled(), true);
-  pass("Menu Mais usa dados da sessão, permite saída e respeita permissões da equipe e publicação bloqueada");
+  pass("Menu Mais usa dados da sessão, permite saída e restringe o painel à conta única e publicação bloqueada");
 }

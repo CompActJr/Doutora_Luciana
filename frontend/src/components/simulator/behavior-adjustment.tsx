@@ -11,7 +11,7 @@ import { confirmDiscard } from "@/lib/unsaved-changes";
 import { useMobile } from "@/lib/use-mobile";
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 
-export function BehaviorAdjustment(props: { compact?: boolean; conversation: Simulation; messageIndex: number; available: boolean; dirty: boolean; onClose: () => void; onApplied: () => void; onDirtyChange: (dirty: boolean) => void }) {
+export function BehaviorAdjustment(props: { compact?: boolean; stacked?: boolean; docked?: boolean; conversation: Simulation; messageIndex: number; available: boolean; dirty: boolean; onClose: () => void; onApplied: () => void; onDirtyChange: (dirty: boolean) => void }) {
   const [scope, setScope] = useState<"always" | "answer">("always");
   const mobile = useMobile();
   const compact = mobile || props.compact;
@@ -29,8 +29,8 @@ export function BehaviorAdjustment(props: { compact?: boolean; conversation: Sim
   </>;
   if (mobile) return <Sheet open onOpenChange={open => { if (!open && confirmDiscard(props.dirty)) props.onClose(); }}><SheetContent side="bottom" className="max-h-[90dvh] gap-0 px-[18px] pb-[max(18px,env(safe-area-inset-bottom))]">
     <SheetTitle className="pt-4 pr-12 pb-3 text-xl">Ajustar resposta</SheetTitle>
-    <SheetDescription className="sr-only">Revise uma regra para novos testes ou solicite uma proposta para o texto existente.</SheetDescription>
+    <SheetDescription className="sr-only">Revise uma regra para as próximas respostas ou solicite uma proposta para o texto existente.</SheetDescription>
     {content}
   </SheetContent></Sheet>;
-  return <AppCard className={props.compact ? "relative z-10 col-start-1 row-start-1 mx-4 mb-4 block self-end rounded-card p-4 shadow-card xl:col-start-2 xl:m-0 xl:self-stretch xl:rounded-none xl:border-l xl:border-line xl:p-5 xl:shadow-none" : "mt-4"}>{content}</AppCard>;
+  return <AppCard role="region" aria-label="Ajustar resposta" className={props.docked ? "block min-w-0 p-4 md:p-5" : props.stacked ? "mx-4 mb-4 block rounded-card border border-line p-4" : props.compact ? "relative z-10 col-start-1 row-start-1 mx-4 mb-4 block self-end rounded-card p-4 shadow-card" : "mt-4"}>{content}</AppCard>;
 }

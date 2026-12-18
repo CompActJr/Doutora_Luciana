@@ -1,0 +1,52 @@
+{
+	admin off
+}
+
+(painel) {
+	@api{args[0]} path /api /api/*
+	handle @api{args[0]} {
+		reverse_proxy {args[0]}:3001 {
+			header_up X-Dra-Proxy-Client-IP {remote_host}
+		}
+	}
+	handle {
+		reverse_proxy {args[1]}:3000
+	}
+}
+
+(teste) {
+	@{args[0]} {
+		header_regexp {args[0]} Cookie "(^|; *)__Host-hml={args[0]}(;|$)"
+	}
+	handle @{args[0]} {
+		import painel api-{args[0]} web-{args[0]}
+	}
+}
+
+{$PANEL_DOMAIN} {
+	encode zstd gzip
+	route {
+		header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		X-Frame-Options DENY
+		X-Robots-Tag "noindex, nofollow"
+		}
+		handle /teste/* {
+			header Cache-Control no-store
+			redir * /login 302
+		}
+		handle /api/v1/auth/sign-in/email {
+			reverse_proxy login-hml:3010 {
+				header_up X-Dra-Proxy-Client-IP {remote_host}
+			}
+		}
+		import teste gustavo
+		import teste leticia
+		import teste jonas
+		handle {
+			import painel backend frontend
+		}
+	}
+}

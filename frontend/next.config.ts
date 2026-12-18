@@ -8,6 +8,10 @@ if (browserTest && (process.env.APP_ORIGIN !== "http://localhost:3100" || proces
 const nextConfig: NextConfig = {
   devIndicators: false,
   ...(browserTest ? { distDir: ".next-browser-tests", typescript: { tsconfigPath: "tsconfig.browser-test.json" } } : {}),
+  experimental: {
+    optimizePackageImports: ["radix-ui"],
+    staleTimes: { dynamic: 60, static: 300 },
+  },
   output: "standalone",
   outputFileTracingRoot: path.resolve(__dirname, ".."),
   poweredByHeader: false,

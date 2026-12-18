@@ -1,0 +1,637 @@
+{
+  "status": "adapted-test-only",
+  "date": "2026-12-15",
+  "source": [
+    {
+      "file": "Aviso de erro.json",
+      "sha256": "2498bd113bc08954d69186662444487f4bccfb026f3cb8572348e2d4bde162ea",
+      "nodes": [
+        {
+          "index": 0,
+          "type": "errorTrigger",
+          "status": "mantido",
+          "destination": "Erro do workflow"
+        },
+        {
+          "index": 1,
+          "type": "httpRequest",
+          "status": "adaptado",
+          "destination": "Chamadas autenticadas à API ou envio centralizado, sem destinatário fixo"
+        }
+      ]
+    },
+    {
+      "file": "Chatbot - Dra.json",
+      "sha256": "895fa2e1aca3032ce5031d4b0415a6111344a6b9f2049d68cae5ede98e9c903e",
+      "nodes": [
+        {
+          "index": 0,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 1,
+          "type": "noOp",
+          "status": "substituído",
+          "destination": "Fim do ramo sem envio: nenhuma ação necessária"
+        },
+        {
+          "index": 2,
+          "type": "agent",
+          "status": "substituído",
+          "destination": "Planejar no painel e Escolher ferramenta: decisão validada pela API"
+        },
+        {
+          "index": 3,
+          "type": "noOp",
+          "status": "substituído",
+          "destination": "Fim do ramo sem envio: nenhuma ação necessária"
+        },
+        {
+          "index": 4,
+          "type": "googleSheetsTool",
+          "status": "substituído",
+          "destination": "Versão ativa do painel: fonte única de assuntos"
+        },
+        {
+          "index": 5,
+          "type": "httpRequest",
+          "status": "adaptado",
+          "destination": "Chamadas autenticadas à API ou envio centralizado, sem destinatário fixo"
+        },
+        {
+          "index": 6,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 7,
+          "type": "httpRequest",
+          "status": "adaptado",
+          "destination": "Chamadas autenticadas à API ou envio centralizado, sem destinatário fixo"
+        },
+        {
+          "index": 8,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 9,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 10,
+          "type": "webhook",
+          "status": "mantido",
+          "destination": "Receber da Evolution"
+        },
+        {
+          "index": 11,
+          "type": "lmChatOpenAi",
+          "status": "substituído",
+          "destination": "Provedor do painel: instruções compartilhadas"
+        },
+        {
+          "index": 12,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 13,
+          "type": "toolWorkflow",
+          "status": "adaptado",
+          "destination": "Confirmar presença"
+        },
+        {
+          "index": 14,
+          "type": "toolWorkflow",
+          "status": "adaptado",
+          "destination": "Agendar consulta"
+        },
+        {
+          "index": 15,
+          "type": "toolWorkflow",
+          "status": "adaptado",
+          "destination": "Cancelar consulta"
+        },
+        {
+          "index": 16,
+          "type": "toolWorkflow",
+          "status": "adaptado",
+          "destination": "Remarcar consulta"
+        },
+        {
+          "index": 17,
+          "type": "toolWorkflow",
+          "status": "adaptado",
+          "destination": "Consultar consulta"
+        },
+        {
+          "index": 18,
+          "type": "toolWorkflow",
+          "status": "adaptado",
+          "destination": "Encaminhar dúvida"
+        },
+        {
+          "index": 19,
+          "type": "memoryPostgresChat",
+          "status": "substituído",
+          "destination": "automation_session: memória isolada com validade"
+        },
+        {
+          "index": 20,
+          "type": "toolWorkflow",
+          "status": "adaptado",
+          "destination": "Horários livres"
+        },
+        {
+          "index": 21,
+          "type": "lmChatGoogleGemini",
+          "status": "substituído",
+          "destination": "Provedor do painel: sem decisão paralela"
+        },
+        {
+          "index": 22,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 23,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 24,
+          "type": "redis",
+          "status": "substituído",
+          "destination": "Fila, memória, limites e pausas transacionais na API"
+        },
+        {
+          "index": 25,
+          "type": "wait",
+          "status": "mantido",
+          "destination": "Agrupar mensagens"
+        },
+        {
+          "index": 26,
+          "type": "redis",
+          "status": "substituído",
+          "destination": "Fila, memória, limites e pausas transacionais na API"
+        },
+        {
+          "index": 27,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 28,
+          "type": "noOp",
+          "status": "substituído",
+          "destination": "Fim do ramo sem envio: nenhuma ação necessária"
+        },
+        {
+          "index": 29,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 30,
+          "type": "redis",
+          "status": "substituído",
+          "destination": "Fila, memória, limites e pausas transacionais na API"
+        },
+        {
+          "index": 31,
+          "type": "stickyNote",
+          "status": "substituído",
+          "destination": "Inventário sem anotações privadas"
+        },
+        {
+          "index": 32,
+          "type": "stickyNote",
+          "status": "substituído",
+          "destination": "Inventário sem anotações privadas"
+        },
+        {
+          "index": 33,
+          "type": "stickyNote",
+          "status": "substituído",
+          "destination": "Inventário sem anotações privadas"
+        },
+        {
+          "index": 34,
+          "type": "httpRequest",
+          "status": "adaptado",
+          "destination": "Chamadas autenticadas à API ou envio centralizado, sem destinatário fixo"
+        },
+        {
+          "index": 35,
+          "type": "redis",
+          "status": "substituído",
+          "destination": "Fila, memória, limites e pausas transacionais na API"
+        },
+        {
+          "index": 36,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 37,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 38,
+          "type": "httpRequest",
+          "status": "adaptado",
+          "destination": "Chamadas autenticadas à API ou envio centralizado, sem destinatário fixo"
+        },
+        {
+          "index": 39,
+          "type": "code",
+          "status": "adaptado",
+          "destination": "Normalização no principal e regras de agenda no painel"
+        },
+        {
+          "index": 40,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 41,
+          "type": "stickyNote",
+          "status": "substituído",
+          "destination": "Inventário sem anotações privadas"
+        },
+        {
+          "index": 42,
+          "type": "httpRequest",
+          "status": "adaptado",
+          "destination": "Chamadas autenticadas à API ou envio centralizado, sem destinatário fixo"
+        },
+        {
+          "index": 43,
+          "type": "redis",
+          "status": "substituído",
+          "destination": "Fila, memória, limites e pausas transacionais na API"
+        },
+        {
+          "index": 44,
+          "type": "redis",
+          "status": "substituído",
+          "destination": "Fila, memória, limites e pausas transacionais na API"
+        },
+        {
+          "index": 45,
+          "type": "redis",
+          "status": "substituído",
+          "destination": "Fila, memória, limites e pausas transacionais na API"
+        },
+        {
+          "index": 46,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 47,
+          "type": "redis",
+          "status": "substituído",
+          "destination": "Fila, memória, limites e pausas transacionais na API"
+        },
+        {
+          "index": 48,
+          "type": "code",
+          "status": "adaptado",
+          "destination": "Normalização no principal e regras de agenda no painel"
+        }
+      ]
+    },
+    {
+      "file": "Limpeza de memória do bot.json",
+      "sha256": "09ce19669525426e2573390c2a53a404bdcf6c52a8093b3fb38a08001f2027ea",
+      "nodes": [
+        {
+          "index": 0,
+          "type": "scheduleTrigger",
+          "status": "mantido",
+          "destination": "A cada hora"
+        },
+        {
+          "index": 1,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 2,
+          "type": "postgres",
+          "status": "substituído",
+          "destination": "Apagar somente memória expirada: retenção validada na API"
+        }
+      ]
+    },
+    {
+      "file": "Subworkflows - Dra/Ferramenta - agendar consulta.json",
+      "sha256": "ff340ec60b499e369b4d39db01fdf29f7c196943332f37fdf3d2f25b4c9f7bf1",
+      "nodes": [
+        {
+          "index": 0,
+          "type": "executeWorkflowTrigger",
+          "status": "adaptado",
+          "destination": "Comando autorizado: entrada tipada e principal restrito"
+        },
+        {
+          "index": 1,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 2,
+          "type": "code",
+          "status": "adaptado",
+          "destination": "Normalização no principal e regras de agenda no painel"
+        },
+        {
+          "index": 3,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 4,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 5,
+          "type": "googleCalendar",
+          "status": "substituído",
+          "destination": "Solicitar fase ao painel: agenda selecionada, regras e etag"
+        },
+        {
+          "index": 6,
+          "type": "googleCalendar",
+          "status": "substituído",
+          "destination": "Solicitar fase ao painel: agenda selecionada, regras e etag"
+        }
+      ]
+    },
+    {
+      "file": "Subworkflows - Dra/Ferramenta - cancelar consulta.json",
+      "sha256": "77154754f10c7763712a1e55582946dbcf61108bce1cdb5e9f277e701e767377",
+      "nodes": [
+        {
+          "index": 0,
+          "type": "executeWorkflowTrigger",
+          "status": "adaptado",
+          "destination": "Comando autorizado: entrada tipada e principal restrito"
+        },
+        {
+          "index": 1,
+          "type": "googleCalendar",
+          "status": "substituído",
+          "destination": "Solicitar fase ao painel: agenda selecionada, regras e etag"
+        },
+        {
+          "index": 2,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 3,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 4,
+          "type": "googleCalendar",
+          "status": "substituído",
+          "destination": "Solicitar fase ao painel: agenda selecionada, regras e etag"
+        },
+        {
+          "index": 5,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        }
+      ]
+    },
+    {
+      "file": "Subworkflows - Dra/Ferramenta - confirmar presença.json",
+      "sha256": "8f4764207ec86dfd446deba543ea3cc70369c1a1eb1241ff9603334907124694",
+      "nodes": [
+        {
+          "index": 0,
+          "type": "executeWorkflowTrigger",
+          "status": "adaptado",
+          "destination": "Comando autorizado: entrada tipada e principal restrito"
+        },
+        {
+          "index": 1,
+          "type": "googleCalendar",
+          "status": "substituído",
+          "destination": "Solicitar fase ao painel: agenda selecionada, regras e etag"
+        },
+        {
+          "index": 2,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 3,
+          "type": "googleCalendar",
+          "status": "substituído",
+          "destination": "Solicitar fase ao painel: agenda selecionada, regras e etag"
+        },
+        {
+          "index": 4,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 5,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        }
+      ]
+    },
+    {
+      "file": "Subworkflows - Dra/Ferramenta - consultar consulta.json",
+      "sha256": "ab03cdaf231b4b052f1decd92d01b3d0795570f3a046f9884ada78d14362e312",
+      "nodes": [
+        {
+          "index": 0,
+          "type": "executeWorkflowTrigger",
+          "status": "adaptado",
+          "destination": "Comando autorizado: entrada tipada e principal restrito"
+        },
+        {
+          "index": 1,
+          "type": "googleCalendar",
+          "status": "substituído",
+          "destination": "Solicitar fase ao painel: agenda selecionada, regras e etag"
+        },
+        {
+          "index": 2,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 3,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 4,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        }
+      ]
+    },
+    {
+      "file": "Subworkflows - Dra/Ferramenta - encaminhar dúvida.json",
+      "sha256": "64e23e28694e7f9675f48cfae05d58189889e31e05014cb167b7986ac2fd5b8e",
+      "nodes": [
+        {
+          "index": 0,
+          "type": "executeWorkflowTrigger",
+          "status": "adaptado",
+          "destination": "Comando autorizado: entrada tipada e principal restrito"
+        },
+        {
+          "index": 1,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 2,
+          "type": "httpRequest",
+          "status": "adaptado",
+          "destination": "Chamadas autenticadas à API ou envio centralizado, sem destinatário fixo"
+        }
+      ]
+    },
+    {
+      "file": "Subworkflows - Dra/Ferramenta - remarcar  consulta.json",
+      "sha256": "a17a900b143b8619aeb2c0c36963e53ce1f490a73e96b55edad5854990976440",
+      "nodes": [
+        {
+          "index": 0,
+          "type": "executeWorkflowTrigger",
+          "status": "adaptado",
+          "destination": "Comando autorizado: entrada tipada e principal restrito"
+        },
+        {
+          "index": 1,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 2,
+          "type": "code",
+          "status": "adaptado",
+          "destination": "Normalização no principal e regras de agenda no painel"
+        },
+        {
+          "index": 3,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 4,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 5,
+          "type": "googleCalendar",
+          "status": "substituído",
+          "destination": "Solicitar fase ao painel: agenda selecionada, regras e etag"
+        },
+        {
+          "index": 6,
+          "type": "googleCalendar",
+          "status": "substituído",
+          "destination": "Solicitar fase ao painel: agenda selecionada, regras e etag"
+        },
+        {
+          "index": 7,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        },
+        {
+          "index": 8,
+          "type": "if",
+          "status": "adaptado",
+          "destination": "Decisão sobre estado validado ou resultado da fase"
+        },
+        {
+          "index": 9,
+          "type": "googleCalendar",
+          "status": "substituído",
+          "destination": "Solicitar fase ao painel: agenda selecionada, regras e etag"
+        }
+      ]
+    },
+    {
+      "file": "Subworkflows - Dra/Horarios livres.json",
+      "sha256": "64a68906d18ce3369850da5c33092cc51cd5bcb15e4e64611f4320c8f1ce178e",
+      "nodes": [
+        {
+          "index": 0,
+          "type": "googleCalendar",
+          "status": "substituído",
+          "destination": "Solicitar fase ao painel: agenda selecionada, regras e etag"
+        },
+        {
+          "index": 1,
+          "type": "code",
+          "status": "adaptado",
+          "destination": "Normalização no principal e regras de agenda no painel"
+        },
+        {
+          "index": 2,
+          "type": "executeWorkflowTrigger",
+          "status": "adaptado",
+          "destination": "Comando autorizado: entrada tipada e principal restrito"
+        },
+        {
+          "index": 3,
+          "type": "set",
+          "status": "adaptado",
+          "destination": "Mapeamento de campos no contrato da API"
+        }
+      ]
+    }
+  ],
+  "notes": "Sete subworkflows selecionados pelo principal. Autorização, estado, agenda e resultado permanecem na API."
+}

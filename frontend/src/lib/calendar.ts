@@ -1,4 +1,5 @@
 import { ApiError } from "./api";
+import { invalidateCachedResources } from "./cached-resource";
 export async function calendarRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   let response: Response;
   try { response = await fetch(`/api/v1/calendar${path}`, { ...options, credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json", ...options.headers } }); }
@@ -8,6 +9,8 @@ export async function calendarRequest<T>(path: string, options: RequestInit = {}
     const body = await response.json().catch(() => null) as { message?: unknown } | null;
     throw new ApiError(response.status, typeof body?.message === "string" && body.message.length <= 500 ? body.message : "Não foi possível concluir. Atualize a agenda antes de tentar novamente.");
   }
+  // Qualquer alteração (conectar, escolher agenda, criar/editar consulta) invalida o cache da agenda.
+  if (options.method && options.method.toUpperCase() !== "GET") invalidateCachedResources("calendar-");
   return response.json() as Promise<T>;
 }
 export function localDateTime(value: string | Date, timeZone: string) {

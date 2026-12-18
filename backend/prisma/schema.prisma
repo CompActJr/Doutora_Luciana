@@ -7,22 +7,18 @@ datasource db {
   provider = "postgresql"
 }
 
-enum Role {
-  admin
-  editor
-}
-
-// Better Auth gerencia credenciais e sessões; a API administra os acessos.
+// Conta única da doutora. Contas legadas são preservadas sem acesso ao painel.
 model User {
   id            String    @id
   name          String
   email         String    @unique
   emailVerified Boolean   @default(false)
   image         String?
-  role          Role      @default(editor)
   disabled      Boolean   @default(false)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
+  panelOwner    PanelOwner?
+  adjustments   SimulationAdjustment[]
   sessions      Session[]
   accounts      Account[]
   simulations   Simulation[]
@@ -30,6 +26,14 @@ model User {
   behaviorRules AssistantBehaviorRule[]
 
   @@map("user")
+}
+
+model PanelOwner {
+  id     String @id @default("clinic")
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@map("panelOwner")
 }
 
 model Session {
@@ -95,11 +99,14 @@ enum ResponseReviewStatus {
   reviewed
 }
 
-// Conteúdo de trabalho. Não representa uma versão publicada para o bot.
+// "O que ela sabe": um assunto por registro, em uso quando isActive.
+// kind: response = responder quase com estas palavras; knowledge = usar como informação.
+// reviewStatus é legado (antes da unificação de 15/12/2026) e não é mais lido.
 model ResponseTemplate {
   id               String               @id @default(uuid())
   title            String               @db.VarChar(120)
   category         String               @db.VarChar(80)
+  kind             String               @default("response") @db.VarChar(16)
   questionExamples String[]             @default([])
   answer           String
   variations       String[]             @default([])
@@ -114,7 +121,7 @@ model ResponseTemplate {
   @@map("response_template")
 }
 
-// Informações da clínica em revisão; nenhuma publicação é criada aqui.
+// Legado: copiado para response_template em 15/12/2026. Preservado, sem leitura ou escrita.
 model KnowledgeEntry {
   id           String               @id @default(uuid())
   title        String               @db.VarChar(120)
@@ -191,11 +198,38 @@ model Simulation {
   updatedAt       DateTime @updatedAt
   user            User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   version         ContentVersion? @relation(fields: [versionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  adjustments     SimulationAdjustment[]
 
   @@index([userId, updatedAt])
   @@map("simulation")
 }
 
+// Pedidos e propostas de ajuste; aplicar altera somente o rascunho com revisão conferida.
+model SimulationAdjustment {
+  id           String @id @default(uuid())
+  requestId    String @unique
+  userId       String
+  simulationId String?
+  messageIndex Int
+  target       String
+  responseId   String?
+  baseRevision Int
+  baseText     String
+  instruction  String
+  context      Json
+  proposedText String?
+  status       String @default("generating")
+  createdAt    DateTime @default(now())
+  appliedAt    DateTime?
+  user         User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  simulation   Simulation? @relation(fields: [simulationId], references: [id], onDelete: SetNull)
+
+  @@index([userId, simulationId, createdAt])
+  @@map("simulation_adjustment")
+}
+
+// Regras revisadas pela titular; novas conversas copiam o conjunto atual.
+// A origem é um identificador histórico, preservado ao excluir a conversa.
 model AssistantBehaviorRule {
   id                 String   @id @default(uuid())
   text               String   @db.VarChar(1000)
@@ -223,7 +257,93 @@ model AiRequestWindow {
   @@map("ai_request_window")
 }
 
+model HandoffSettings {
+  id String @id @default("clinic")
+  hours Int @default(24)
+  // Desligado: encaminhar avisa a doutora, mas a assistente continua respondendo.
+  pauseEnabled Boolean @default(true)
+
+  @@map("handoff_settings")
+}
+
+// A pausa termina em resumeAt. Não guarda texto de mensagens.
+model WhatsappHandoff {
+  id               String    @id @default(uuid())
+  phoneKey         String    @unique @db.VarChar(15)
+  phone            String    @db.VarChar(15)
+  name             String?   @db.VarChar(80)
+  reason           String    @db.VarChar(300)
+  createdAt        DateTime  @default(now())
+  lastMessageAt    DateTime?
+  resumeAt         DateTime @default(dbgenerated("(CURRENT_TIMESTAMP + '24 hours'::interval)"))
+  alertRequestedAt DateTime?
+  alertSentAt      DateTime?
+
+  @@map("whatsapp_handoff")
+}
+
+// Número pessoal da doutora para o aviso; ausente = aviso só no painel.
+model HandoffAlert {
+  id        String   @id @default("clinic") @db.VarChar(16)
+  phone     String   @db.VarChar(15)
+  updatedAt DateTime @updatedAt
+
+  @@map("handoff_alert")
+}
+
 // Uma conta/agenda da clínica. Tokens são cifrados com chave própria do ambiente.
+// Estado operacional do atendimento. Histórico curto expira; não usar whatsapp_handoff.
+model AutomationSettings {
+  id String @id @default("clinic")
+  revision Int @default(1)
+  enabled Boolean @default(false)
+  schedulingEnabled Boolean @default(false)
+  identitySecret String
+  policy Json
+  updatedAt DateTime @updatedAt
+  @@map("automation_settings")
+}
+
+model AutomationSession {
+  key String @id
+  history Json @default("[]")
+  pending Json?
+  expiresAt DateTime
+  @@map("automation_session")
+}
+
+model AutomationMessage {
+  command AutomationCommand?
+  id String @id
+  sessionKey String
+  payload Json
+  result Json?
+  state String @default("queued")
+  availableAt DateTime
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  @@index([sessionKey, state, availableAt])
+  @@index([expiresAt])
+  @@index([createdAt])
+  @@map("automation_message")
+}
+
+model AutomationCommand {
+  runId String @id
+  run AutomationMessage @relation(fields:[runId],references:[id],onDelete:Cascade)
+  commandId String @unique
+  operation String
+  phase String
+  parentId String
+  childId String?
+  revision Int @default(1)
+  leaseUntil DateTime?
+  context Json
+  outcome String?
+  expiresAt DateTime
+  @@map("automation_command")
+}
+
 model CalendarConnection {
   id                 String   @id
   generation         String   @unique
@@ -250,4 +370,24 @@ model CalendarOAuthState {
   expiresAt        DateTime
 
   @@map("calendar_oauth_state")
+}
+
+model WhatsappPreference {
+  key String @id
+  blocked Boolean @default(false)
+  noReminders Boolean @default(true)
+  updatedAt DateTime @default(now()) @updatedAt
+  @@map("whatsapp_preference")
+}
+
+model WhatsappSafety {
+  id String @id @default("clinic")
+  until DateTime?
+  reason String?
+  failures Int @default(0)
+  lastFailureAt DateTime?
+  connectionErrors Int @default(0)
+  notice String?
+  claimedAt DateTime?
+  @@map("whatsapp_safety")
 }

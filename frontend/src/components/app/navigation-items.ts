@@ -1,6 +1,5 @@
 export const attendanceItems = [
-  { href: "/respostas", label: "Respostas" },
-  { href: "/conhecimento", label: "Conhecimento" },
+  { href: "/respostas", label: "O que ela sabe" },
   { href: "/assistente", label: "Assistente" },
 ] as const;
 

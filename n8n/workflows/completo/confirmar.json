@@ -1,0 +1,185 @@
+{
+  "id": "draTool2828ec2c3",
+  "name": "[PAINEL TESTE] Confirmar presença",
+  "active": false,
+  "nodes": [
+    {
+      "id": "37cc8f9cbd786f02f3f6183d61ba490d",
+      "name": "Comando autorizado",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "runId",
+              "type": "string"
+            },
+            {
+              "name": "commandId",
+              "type": "string"
+            },
+            {
+              "name": "operation",
+              "type": "string"
+            },
+            {
+              "name": "phase",
+              "type": "string"
+            },
+            {
+              "name": "protocolVersion",
+              "type": "number"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "76d911caeb6829fba593cc5e039707d0",
+      "name": "Solicitar fase ao painel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://backend:3001/api/v1/automation/whatsapp/commands/' + $json.commandId + '/execute' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ...$json, operation: 'confirm', childId:String($execution.id) }) }}",
+        "options": {
+          "timeout": 180000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "92c496537d0d1f3a365863447bb37458",
+      "name": "Consulta apta ou confirmada?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "92c49653",
+              "leftValue": "={{ $json.outcome === 'success' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f408727ae39c3ff71145edbb0bd52faf",
+      "name": "Retornar sucesso",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "if ($json.operation !== 'confirm' || ![\"success\"].includes($json.outcome)) throw Error('Resultado inválido'); return {json:$json};"
+      }
+    },
+    {
+      "id": "3aeb256d3c91f8092be3227c7f4177c1",
+      "name": "Retornar pendência",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        180
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "if ($json.operation !== 'confirm' || ![\"missing\",\"empty\",\"conflict\",\"stale\",\"handoff\"].includes($json.outcome)) throw Error('Resultado inválido'); return {json:$json};"
+      }
+    }
+  ],
+  "connections": {
+    "Comando autorizado": {
+      "main": [
+        [
+          {
+            "node": "Solicitar fase ao painel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Solicitar fase ao painel": {
+      "main": [
+        [
+          {
+            "node": "Consulta apta ou confirmada?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consulta apta ou confirmada?": {
+      "main": [
+        [
+          {
+            "node": "Retornar sucesso",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Retornar pendência",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": false,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "executionTimeout": 300,
+    "callerPolicy": "workflowsFromAList",
+    "callerIds": "draCompleteMain01"
+  },
+  "pinData": {},
+  "tags": []
+}

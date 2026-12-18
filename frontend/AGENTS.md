@@ -8,6 +8,23 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Status de consultas — 15/12/2026
+
+Status administrativos e filtros agora usam os campos públicos de `Appointment`:
+`appointmentStatus`, `statusUpdatedAt`, `statusSource` e `statusIssue`. Não inferir
+estados de títulos, observações, eventos passados ou status técnico Google.
+`AppointmentStatus` vem de `@dra/contracts`; rótulos/filtros ficam em
+`src/lib/appointment-status.ts`. Filtros são locais ao período carregado; não
+restringem a busca de conflitos na API. “Sem status” mantém eventos antigos e
+bloqueios acessíveis. Desktop e celular usam a mesma seleção; Início exibe o mesmo
+estado, sem filtro próprio. A implementação funcional solicitada abrange também
+API e contratos e não está limitada ao escopo histórico do rebranding visual.
+Decisão posterior de 15/12: não há Concluídas; usar Cancelados. Paleta e estilos
+compartilhados em `appointmentStatusStyles`: verde/amarelo/vermelho/roxo/cinza
+para confirmada/aguardando/cancelada/falta/sem status. Cancelar preserva o evento,
+libera horário e mantém o compromisso filtrável. Reativação pode acusar conflito.
+Detalhes em [../docs/PLANO_STATUS_CONSULTAS.md](../docs/PLANO_STATUS_CONSULTAS.md).
+
 ## Rebranding visual — 09/12/2026
 
 A solicitação atual substitui as regras visuais históricas da raiz. A referência é
@@ -21,6 +38,7 @@ Alterar somente o frontend. Preservar alterações anteriores do usuário.
 - **Tema:** claro, único. Não há modo escuro. Não usar glassmorphism, `backdrop-blur`, fundos degradê ou transparências decorativas.
 - **Tokens:** `src/app/globals.css`, Tailwind 4 e variáveis semânticas shadcn/ui. Usar os tokens (`bg-navy-900`, `text-ink-soft`, `rounded-card`, `shadow-card`), sem hex soltos nos componentes.
 - **Cores:** marinho `#1D3B53` para ações e seleção; dourado `#EBB42D` para destaques; texto dourado em fundo claro usa `gold-700`. Fundo areia `#ECE7DE`, moldura marfim `#F7F4EE`, cartões brancos.
+- **Contraste (14/12/2026):** `ink-muted` só atinge 4,5:1 sobre branco; em marfim, pedra, `ivory-soft`, conversa ou `navy-50` use `ink-soft`. `--text-muted` e `--muted-foreground` apontam para `ink-soft`. A varredura `frontend/tests/contrast-browser-checks.mjs` (`test -- --contrast`) mede as combinações renderizadas.
 - **Formas:** botões, abas, chips e selos em pílula; campos de 14px, cartões de 22px, moldura de 32px. Evitar cartões com borda e sombra dentro de cartões.
 - **Integrações:** logos oficiais em `public/integrations/`; marca em `public/brand/`.
 - **Paciente → WhatsApp:** logo no canto superior direito, nome sem truncamento; só criar link `wa.me` quando houver telefone válido fornecido pelo sistema.
@@ -50,3 +68,7 @@ na etapa 3: `corepack pnpm --filter @dra/frontend run lint`. As pendências
 preexistentes encontradas estão registradas em `REBRANDING.md`; não desabilitar
 regras para ocultá-las. O catálogo `/design-system-test` exige sessão e só existe
 com `DRA_BROWSER_TEST=true` e origem de ensaio em 3100; não liberar em produção.
+
+## Escopo vigente do painel
+
+Desde 23/11/2026, somente a doutora acessa o sistema. Não reintroduzir perfil editor, gestão de usuários, convites ou interface para outras pessoas. Consultar a decisão vigente no [AGENTS.md da raiz](../AGENTS.md). As versões e integrações são acessíveis à conta única autenticada; não adicionar aprovação adicional para liberar conteúdo ao n8n.

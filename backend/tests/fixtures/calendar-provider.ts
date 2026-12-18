@@ -4,7 +4,7 @@ import { localToInstant } from "../../src/modules/calendar/time.js";
 
 export function createCalendarFixture() {
   const records = new Map<string, GoogleEvent>();
-  const fixture = { records, revoked: false, revokedResult: true, expired: false, failAfterInsert: false, exchanged: 0, inserted: 0 };
+  const fixture = { records, revoked: false, revokedResult: true, expired: false, failAfterInsert: false, failAfterUpdate: false, exchanged: 0, inserted: 0 };
   let sequence = 1;
   const choice = { id: "clinic-fixture@example.invalid", name: "Agenda fictícia de consultas", timeZone: "America/Sao_Paulo", primary: true };
   const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -25,7 +25,20 @@ export function createCalendarFixture() {
     },
     async event(_token, _calendarId, id) { return clone(find(id)); },
     async insert(_token, _id, body) { if (!body.id || records.has(body.id)) throw new AccessError(409, "Evento já existe."); const event = fromBody(body.id, body); records.set(event.id, event); fixture.inserted++; if (fixture.failAfterInsert) { fixture.failAfterInsert = false; throw new AccessError(503, "Timeout fictício após criação no provedor."); } return clone(event); },
-    async update(_token, _calendarId, id, etag, body) { const original = find(id); if (original.etag !== etag) throw new AccessError(409, "Evento mudou no provedor."); const event = { ...original, ...fromBody(id, body) }; records.set(id, event); return clone(event); },
+    async update(_token, _calendarId, id, etag, body) {
+      const original = find(id);
+      if (original.etag !== etag) throw new AccessError(409, "Evento mudou no provedor.");
+      const { extendedProperties, ...fields } = body;
+      const event: GoogleEvent = { ...original, ...fields, etag: `"fixture-${sequence++}"` };
+      if (extendedProperties) {
+        const privateFields = { ...original.extendedProperties?.private };
+        for (const [key, value] of Object.entries(extendedProperties.private)) { if (value === null) delete privateFields[key]; else privateFields[key] = value; }
+        event.extendedProperties = { ...original.extendedProperties, private: privateFields };
+      }
+      records.set(id, event);
+      if (fixture.failAfterUpdate) { fixture.failAfterUpdate = false; throw new AccessError(503, "Timeout fictício após alteração no provedor."); }
+      return clone(event);
+    },
     async remove(_token, _calendarId, id, etag) { if (find(id).etag !== etag) throw new AccessError(409, "Evento mudou no provedor."); records.delete(id); },
   };
   return { ...fixture, provider, choice, controls: fixture };

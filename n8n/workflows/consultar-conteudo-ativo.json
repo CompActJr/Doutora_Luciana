@@ -1,0 +1,134 @@
+{
+  "id": "draPanelRead0001",
+  "name": "[TESTE LOCAL] Consultar conteúdo ativo do painel",
+  "active": false,
+  "nodes": [
+    {
+      "id": "manual-panel-read",
+      "name": "Executar teste manual",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "http-panel-read",
+      "name": "Consultar versão ativa",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://backend:3001/api/v1/automation/content",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "summary-panel-read",
+      "name": "Resultado sem conteúdo clínico",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "status",
+              "name": "status",
+              "value": "={{ $json.statusCode }}",
+              "type": "number"
+            },
+            {
+              "id": "ready",
+              "name": "ready",
+              "value": "={{ $json.statusCode === 200 }}",
+              "type": "boolean"
+            },
+            {
+              "id": "version-id",
+              "name": "versionId",
+              "value": "={{ $json.body.version?.id ?? '' }}",
+              "type": "string"
+            },
+            {
+              "id": "version-number",
+              "name": "versionNumber",
+              "value": "={{ $json.body.version?.number ?? 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "responses",
+              "name": "responseCount",
+              "value": "={{ $json.body.content?.responses?.length ?? 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "knowledge",
+              "name": "knowledgeCount",
+              "value": "={{ $json.body.content?.knowledge?.length ?? 0 }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Executar teste manual": {
+      "main": [
+        [
+          {
+            "node": "Consultar versão ativa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar versão ativa": {
+      "main": [
+        [
+          {
+            "node": "Resultado sem conteúdo clínico",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": false,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  },
+  "pinData": {},
+  "tags": []
+}

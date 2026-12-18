@@ -8,12 +8,30 @@ export async function runBehaviorRuleChecks({ page, database, root, pass }) {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("http://localhost:3100/simulador");
   await page.getByRole("button", { name: "Iniciar conversa", exact: true }).click();
-  await page.getByLabel("Mensagem de teste").fill("Como funciona a primeira consulta?");
-  await page.getByRole("button", { name: "Testar resposta", exact: true }).click();
-  await page.getByRole("button", { name: "Ajustar resposta 1", exact: true }).click();
-  await page.getByLabel("Regra de comportamento", { exact: true }).fill("Não informar preços. Encaminhar orçamento para avaliação fictícia.");
-  await page.getByRole("button", { name: "Salvar regra", exact: true }).click();
-  await page.getByRole("status").filter({ hasText: "Regra salva. Inicie outra conversa" }).waitFor();
+  await page.getByLabel("Mensagem de teste", { exact: true }).fill("Como funciona a primeira consulta?");
+  await page.getByRole("button", { name: "Enviar mensagem", exact: true }).click();
+  await page.getByTestId("whatsapp-iphone-mockup").waitFor();
+  const answer = page.getByRole("button", { name: "Selecionar resposta para ajuste", exact: true });
+  await answer.click();
+  const adjustment = page.getByRole("region", { name: "Ajustar resposta", exact: true });
+  for (const width of [1440, 1280]) {
+    await page.setViewportSize({ width, height: 1000 });
+    const [testsBox, adjustBox] = await Promise.all([page.getByRole("region", { name: "Seus testes", exact: true }).boundingBox(), adjustment.boundingBox()]);
+    await page.screenshot({ path: path.join(directory, `simulador-ajuste-${width}.png`), fullPage: true });
+    assert.ok(Math.abs(testsBox.y - adjustBox.y) < 2 && Math.abs(testsBox.width - adjustBox.width) < 2 && adjustBox.x > testsBox.x, `Ajuste ao lado de Seus testes em ${width}`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  }
+  await adjustment.getByRole("button", { name: "Fechar ajuste", exact: true }).click();
+  await page.setViewportSize({ width: 834, height: 1000 });
+  await answer.click();
+  const [phoneBox, belowBox] = await Promise.all([page.getByTestId("whatsapp-iphone-mockup").boundingBox(), adjustment.boundingBox()]);
+  await page.screenshot({ path: path.join(directory, "simulador-ajuste-834.png"), fullPage: true });
+  assert.ok(belowBox.y >= phoneBox.y + phoneBox.height, "Em 834px o ajuste fica abaixo do iPhone");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByLabel("O que deve mudar?", { exact: true }).fill("Não informar preços. Encaminhar orçamento para avaliação fictícia.");
+  await page.getByRole("button", { name: "Salvar ajuste", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Regra salva e em uso. Teste na próxima mensagem" }).waitFor();
   const stored = await database.assistantBehaviorRule.findFirstOrThrow();
   assert.equal(stored.origin, "simulator"); assert.equal(stored.sourceMessageIndex, 1);
   assert.equal(await database.simulationAdjustment.count(), 0);
@@ -22,13 +40,16 @@ export async function runBehaviorRuleChecks({ page, database, root, pass }) {
 
   await page.goto("http://localhost:3100/assistente");
   const rules = page.getByRole("region", { name: "Regras de comportamento", exact: true });
+  const openRules = () => page.getByRole("navigation", { name: "Etapas da assistente" }).getByRole("button", { name: /Limites e regras/ }).click();
+  await openRules();
   await rules.getByText(stored.text, { exact: true }).waitFor();
   await page.reload();
+  await openRules();
   await rules.getByText(stored.text, { exact: true }).waitFor();
   await rules.getByRole("button", { name: "Editar regra", exact: true }).click();
   await page.getByLabel("Regra de comportamento", { exact: true }).fill("Não informar preços ou estimativas pelo chat fictício.");
   await page.getByRole("button", { name: "Salvar regra", exact: true }).click();
-  await page.getByRole("status").filter({ hasText: "Regra salva. Inicie outra conversa" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "Regra salva e em uso. Teste na próxima mensagem" }).waitFor();
   assert.equal((await database.assistantBehaviorRule.findUniqueOrThrow({ where: { id: stored.id } })).revision, 2);
   await page.getByRole("button", { name: "Fechar edição" }).click();
   await rules.getByRole("button", { name: "Desativar regra", exact: true }).click();

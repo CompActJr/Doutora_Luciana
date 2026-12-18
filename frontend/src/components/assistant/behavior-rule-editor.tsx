@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeedback } from "@/components/ui/feedback";
+
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AssistantBehaviorRule, BehaviorRuleCreateInput, BehaviorRuleResponse } from "@dra/contracts";
 import { ApiError, apiRequest } from "@/lib/api";
@@ -7,6 +9,16 @@ import { useUnsavedChanges } from "@/lib/unsaved-changes";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/app/field";
+
+let cachedBehaviorRules: AssistantBehaviorRule[] | null = null;
+export function getCachedBehaviorRules() { return cachedBehaviorRules; }
+export function setCachedBehaviorRules(items: AssistantBehaviorRule[] | null) { cachedBehaviorRules = items; }
+export function upsertCachedBehaviorRule(rule: AssistantBehaviorRule) {
+  if (!cachedBehaviorRules) return;
+  cachedBehaviorRules = cachedBehaviorRules.some(item => item.id === rule.id)
+    ? cachedBehaviorRules.map(item => item.id === rule.id ? rule : item)
+    : [rule, ...cachedBehaviorRules];
+}
 
 export function BehaviorRuleEditor({ rule, source, onSaved, onDirtyChange, compact = false, scopeControl }: {
   rule?: AssistantBehaviorRule; source?: BehaviorRuleCreateInput["source"];
@@ -16,7 +28,7 @@ export function BehaviorRuleEditor({ rule, source, onSaved, onDirtyChange, compa
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [conflict, setConflict] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useFeedback("error");
   const pending = useRef<{ payload: string; requestId: string } | null>(null);
   const dirty = !saved && text !== (rule?.text ?? "");
   useUnsavedChanges(dirty || busy, () => setText(rule?.text ?? ""));
@@ -31,6 +43,7 @@ export function BehaviorRuleEditor({ rule, source, onSaved, onDirtyChange, compa
         method: rule ? "PATCH" : "POST",
         body: JSON.stringify(rule ? { text: text.trim(), revision: rule.revision } : { ...JSON.parse(payload), requestId: pending.current.requestId }),
       });
+      upsertCachedBehaviorRule(result);
       setSaved(true); onSaved?.(result);
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
@@ -42,9 +55,9 @@ export function BehaviorRuleEditor({ rule, source, onSaved, onDirtyChange, compa
     {compact && <div className="flex flex-wrap gap-1.5 md:max-xl:col-span-2">{[["Mais curta", "Responda de forma mais curta, preservando as informações necessárias."], ["Mais acolhedora", "Use um tom acolhedor e respeitoso nas respostas."], ["Não informar valores", "Não informe preços. Explique que o orçamento é definido na avaliação."], ["Oferecer horário", "Encaminhe o agendamento pelo canal aprovado. Não prometa horários sem consultar disponibilidade."]].map(([label, instruction]) => <Button key={label} variant="outline" size="sm" disabled={busy || saved} onClick={() => setText(instruction)}>{label}</Button>)}</div>}
     <Field label={compact ? "O que deve mudar?" : "Regra de comportamento"} description={compact ? "Até 1.000 caracteres. Sem geração por IA." : "Escreva a orientação completa. Até 1.000 caracteres; não precisa gerar com IA."}>{props => <Textarea {...props} rows={compact ? 2 : 4} value={text} minLength={3} maxLength={1000} required disabled={busy || saved} onChange={e => setText(e.target.value)} placeholder="Ex.: Não informar preços. Explique que o orçamento é definido na avaliação." />}</Field>
     {scopeControl}
-    <p className="text-xs text-ink-soft">{compact ? "Vale para novos testes com IA e rascunhos atuais. Não altera conversas existentes nem WhatsApp." : "A regra orienta novas conversas com IA usando os rascunhos atuais. A demonstração sem IA não interpreta regras. Conversas existentes e atendimento no WhatsApp permanecem inalterados."}</p>
+    <p className="text-xs text-ink-soft">A regra vale na próxima resposta com IA, inclusive na conversa aberta.</p>
     {error && <p role="alert" className="text-sm text-danger-700">{error}</p>}
-    {saved && <p role="status" className="text-sm text-success-700">Regra salva. Inicie outra conversa com IA e os rascunhos atuais para testar.</p>}
+    {saved && <p role="status" className="text-sm text-success-700">Regra salva e em uso. Teste na próxima mensagem.</p>}
     <Button type="submit" disabled={busy || saved || conflict || !dirty || text.trim().length < 3}>{busy ? "Salvando…" : saved ? "Regra salva" : compact ? "Salvar ajuste" : "Salvar regra"}</Button>
   </form>;
 }

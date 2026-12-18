@@ -1,7 +1,8 @@
+import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/session";
-import { KnowledgeWorkspace } from "@/components/knowledge/knowledge-workspace";
 
+// Respostas e Conhecimento viraram uma lista só; o endereço antigo continua valendo.
 export default async function KnowledgePage() {
   await requireUser();
-  return <KnowledgeWorkspace />;
+  redirect("/respostas");
 }

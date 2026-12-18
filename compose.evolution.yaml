@@ -1,0 +1,76 @@
+# Evolution API local de teste — provisório (decisão de 14/12/2026).
+# Usar somente junto do Compose de desenvolvimento:
+#   docker compose --env-file .env -f compose.yaml -f compose.dev.yaml -f compose.evolution.yaml up -d --no-build evolution
+# Banco próprio, separado do banco do painel e do n8n. Não salva mensagens,
+# contatos nem conversas: só os dados da instância (sessão do WhatsApp).
+# Painel da Evolution: http://localhost:8081/manager (somente nesta máquina).
+services:
+  # Backend do Compose (usado pelo n8n) enxerga a Evolution pela rede interna.
+  backend:
+    environment:
+      EVOLUTION_API_URL: http://evolution:8080
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      EVOLUTION_INSTANCE: dra-teste
+
+  evolution-db:
+    image: postgres:17.11-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: evolution
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${EVOLUTION_DB_PASSWORD:?Configure EVOLUTION_DB_PASSWORD}
+    volumes:
+      - evolution_db:/var/lib/postgresql/data
+    networks: [evolution_db]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U evolution -d evolution"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    security_opt: [no-new-privileges:true]
+
+  evolution:
+    image: evoapicloud/evolution-api:v2.3.8
+    restart: unless-stopped
+    ports: ["127.0.0.1:8081:8080"]
+    environment:
+      SERVER_URL: http://localhost:8081
+      LANGUAGE: pt-BR
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:?Configure EVOLUTION_API_KEY}
+      AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: "false"
+      DEL_INSTANCE: "false"
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:${EVOLUTION_DB_PASSWORD}@evolution-db:5432/evolution?schema=evolution_api
+      DATABASE_CONNECTION_CLIENT_NAME: evolution_dra_local
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "false"
+      DATABASE_SAVE_MESSAGE_UPDATE: "false"
+      DATABASE_SAVE_DATA_CONTACTS: "false"
+      DATABASE_SAVE_DATA_CHATS: "false"
+      DATABASE_SAVE_DATA_LABELS: "false"
+      DATABASE_SAVE_DATA_HISTORIC: "false"
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+      WEBHOOK_GLOBAL_ENABLED: "false"
+      WEBSOCKET_ENABLED: "false"
+      RABBITMQ_ENABLED: "false"
+      SQS_ENABLED: "false"
+      TELEMETRY_ENABLED: "false"
+      LOG_LEVEL: ERROR,WARN
+      LOG_BAILEYS: error
+      QRCODE_LIMIT: "30"
+    volumes:
+      - evolution_instances:/evolution/instances
+    networks: [application, evolution_db]
+    depends_on:
+      evolution-db: { condition: service_healthy }
+    security_opt: [no-new-privileges:true]
+
+networks:
+  evolution_db:
+    internal: true
+
+volumes:
+  evolution_db:
+  evolution_instances:

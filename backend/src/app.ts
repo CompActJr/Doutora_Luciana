@@ -1,6 +1,7 @@
 import Fastify, { LogController } from "fastify";
 import type { HealthResponse, ReadinessResponse } from "@dra/contracts";
 import { registerAuthRoutes, type AuthServices } from "./modules/auth/routes.js";
+import { registerAutomationRoutes } from "./modules/automation/routes.js";
 
 type AppOptions = { checkDatabase: () => Promise<void>; logger?: boolean; authServices?: AuthServices };
 
@@ -35,5 +36,6 @@ export function createApp({ checkDatabase, logger = true, authServices }: AppOpt
     reply.code(status).send({ message: status < 500 ? "Requisição inválida." : "Erro interno do servidor." });
   });
   if (authServices) app.register(async (scope) => { await registerAuthRoutes(scope, authServices); });
+  if (authServices) app.register(async (scope) => { await registerAutomationRoutes(scope, authServices); }, { prefix: "/api/v1/automation" });
   return app;
 }

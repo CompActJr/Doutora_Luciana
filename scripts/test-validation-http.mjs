@@ -41,7 +41,7 @@ if ((resume || restored) && !process.argv.includes("--fresh")) {
   cookies = JSON.parse(await readFile("backups/validation/sessions.json", "utf8"));
 } else {
   cookies = {};
-  for (const role of ["admin", "editor"]) {
+  for (const role of ["admin"]) {
     const result = await expect("/api/v1/auth/sign-in/email", 200, { method: "POST", body: { email: `${role}@validation.invalid`, password: environment.VALIDATION_PASSWORD } });
     const values = result.headers["set-cookie"];
     assert.ok(values?.some(value => /HttpOnly/i.test(value) && /; Secure/i.test(value) && /SameSite=Lax/i.test(value)), "Cookie de produção deve ser Secure, HttpOnly e SameSite=Lax");
@@ -49,13 +49,13 @@ if ((resume || restored) && !process.argv.includes("--fresh")) {
   }
   await writeFile(`backups/validation/${restored ? "restore-sessions" : "sessions"}.json`, JSON.stringify(cookies), { mode: 0o600 });
 }
-for (const role of ["admin", "editor"]) {
+for (const role of ["admin"]) {
   const options = { cookie: cookies[role] };
   const me = await expect("/api/v1/me", 200, options);
-  assert.equal(JSON.parse(me.body).user.role, role);
+  assert.ok(!("role" in JSON.parse(me.body).user));
   await expect("/respostas", 200, options);
-  await expect("/api/v1/users", role === "admin" ? 200 : 403, options);
-  await expect("/configuracoes/usuarios", role === "admin" ? 200 : 307, options);
+  await expect("/api/v1/users", 404, options);
+  await expect("/configuracoes/usuarios", 404, options);
 }
 await expect("/api/v1/auth/sign-out", 403, { method: "POST", cookie: cookies.admin, requestOrigin: "https://hostile.invalid", body: {} });
 if (process.argv.includes("--owner")) {

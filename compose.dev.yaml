@@ -26,6 +26,8 @@ services:
       - backend_pnpm_contracts:/app/packages/contracts/node_modules
   frontend:
     image: dra-frontend:dev
+    # Evita a recorrência de HMR hash mismatch do Turbopack neste ambiente Docker.
+    command: [pnpm, --filter, "@dra/frontend", exec, next, dev, --hostname, 0.0.0.0, --webpack]
     build:
       context: .
       dockerfile: frontend/Dockerfile
