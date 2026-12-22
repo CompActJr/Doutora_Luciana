@@ -2,7 +2,26 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { emptyPolicy, schedulingPolicySchema, slotsForDay } from "../src/modules/automation/policy.js";
 import { refineDecision } from "../src/modules/automation/classifier.js";
-import { whatsappOwner, negative, affirmative, informationOnly, patientKey } from "../src/modules/automation/scheduling.js";
+import { whatsappOwner, negative, affirmative, informationOnly, patientKey, timeReply } from "../src/modules/automation/scheduling.js";
+
+test("pergunta informal sobre 17h30 usa a última data e oferece só a vaga livre mais próxima",()=>{
+  const date="2026-12-18";
+  const prior="Horários disponíveis:\n18/12/2026, 15:30\n18/12/2026, 16:30\nQual você prefere?";
+  for(const content of ["Po meu nao tem as 17 e 30?", "tem às 17h30?", "tem as 17:30?"]){
+    const d=refineDecision({action:"none",date:"",start:"",eventId:"",name:""},[
+      {role:"assistant",content:prior},{role:"user",content}
+    ],date);
+    assert.equal(d.action,"availability");
+    assert.equal(d.start,date+"T17:30");
+  }
+  const answer=timeReply(date,date,"17:30",emptyPolicy,["15:30","16:30"]);
+  assert.equal(answer,"Às 17h30 não consigo, pois a consulta dura uma hora e hoje encerramos às 18h. 😊\n\nConsigo te atender às 16h30. Esse horário funciona para você?");
+  assert.match(timeReply(date,date,"17:30",emptyPolicy,["15:30"]),/às 15h30/);
+  assert.doesNotMatch(timeReply(date,date,"17:30",emptyPolicy,[]),/16h30|Atendemos/);
+  assert.match(timeReply(date,date,"17:30",{...emptyPolicy,durationMinutes:45},[]),/45 minutos/);
+  assert.match(timeReply(date,date,"07:00",emptyPolicy,[]),/começamos às 08h30/);
+  assert.match(timeReply("2026-12-19",date,"11:00",emptyPolicy,[]),/Não temos atendimento amanhã/);
+});
 
 test("expediente: rejeita períodos invertidos/sobrepostos e não oferece dias sem expediente",()=>{
   assert.equal(schedulingPolicySchema.safeParse({...emptyPolicy,intervals:[{day:1,start:"12:00",end:"09:00"}]}).success,false);

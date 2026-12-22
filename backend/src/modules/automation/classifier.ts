@@ -17,7 +17,8 @@ export async function classifyCalendar(provider: AiProvider, snapshot: ContentSn
   const conversa = safeConversation(messages);
   // A referência só vale nesta chamada. Nunca enviar IDs, etags ou dados da conexão.
   const appointments = context.appointments.map(({start,status},i)=>({id:"consulta_"+(i+1),start,status}));
-  const request = { calendarDecision: true, instructions, input: JSON.stringify({ canal: "whatsapp",
+  const request = { calendarDecision: true, instructions: instructions +
+    " Para perguntar se uma hora específica está livre, use availability e preencha start com a data e hora consultadas, mesmo fora do expediente. Em uma continuação sem nova data, use o dia da última oferta. Para faixas, horários aproximados ou múltiplas opções, deixe start vazio.", input: JSON.stringify({ canal: "whatsapp",
     context:{today:context.today,timeZone:context.timeZone,appointments}, conversa }) };
   // Apenas a classificação sem efeitos externos pode ser repetida automaticamente.
   async function classify() {
@@ -53,6 +54,15 @@ export function refineDecision(raw: import("./scheduling.js").CalendarDecision, 
   const patientAnswer = /(?:ja |e )paciente|primeira (?:vez|consulta)/.test(prior) && /^(?:n+|n+a+o+|nao sou|ainda nao|primeira vez|s+|s+i+u*m+)[.! ]*$/.test(text);
   const followup = !!last && /\b(outros?|outras?|mais horarios|mais opcoes|nesse dia|este dia|esse dia|neste dia)\b/.test(text);
   const search = /\b(horarios?|vagas?)\b/.test(text) && /\b(disponiveis|livres|tem|quais|outros|proximos)\b/.test(text);
+  // Pergunta informal logo após a lista, inclusive quando a IA não extraiu a hora.
+  const clock = /\bas\s+([01]?\d|2[0-3])(?:\s*e\s*([0-5]\d)|[:h]([0-5]\d)|h)?[?!. ]*$/.exec(text);
+  if (clock && last && prior.includes("horarios disponiveis:") && /\btem\b/.test(text) &&
+      !/\b(hoje|amanha|semana|segunda|terca|quarta|quinta|sexta|sabado|domingo|antes|depois|ate|ou|minha|cancelar|remarcar)\b|\d/.test(text.slice(0,clock.index)) &&
+      (d.action==="none" || d.action==="availability")) {
+    d.action="availability";
+    d.date=last;
+    d.start=last+"T"+clock[1].padStart(2,"0")+":"+(clock[2]??clock[3]??"00");
+  }
   if (d.action==="none" && !/\b(nao quero|cancelar|remarcar|reagendar|desmarcar|valor|preco|custa)\b/.test(text) &&
       (patientAnswer || followup || search || (nextWeek && /agend|marc|horario|data|dia|quando/.test(text+" "+prior) || period && !!last && text.length<24))) {
     d.action="availability"; d.start="";

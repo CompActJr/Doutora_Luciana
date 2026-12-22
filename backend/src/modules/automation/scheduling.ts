@@ -84,12 +84,32 @@ export function calendarGreeting(introduction: string | undefined, history: read
   return (intro || "Olá!") + "\n\n";
 }
 
-function scheduleDescription(policy: z.infer<typeof schedulingPolicySchema>) {
-  const days = ["domingo","segunda","terça","quarta","quinta","sexta","sábado"];
-  const hours = policy.intervals.filter(i=>policy.workingDays.includes(i.day))
-    .sort((a,b)=>(a.day||7)-(b.day||7)||a.start.localeCompare(b.start))
-    .map(i=>days[i.day]+" das "+i.start+" às "+i.end);
-  return hours.length ? "Atendemos "+hours.join(", ")+"." : "Não há expediente cadastrado.";
+const minutes = (time: string) => Number(time.slice(0,2))*60 + Number(time.slice(3));
+const clock = (time: string) => time.slice(0,2)+"h"+(time.endsWith(":00") ? "" : time.slice(3));
+const dayLabel = (date:string, today:string) => date===today ? "hoje" : date===datePlus(today,1) ? "amanhã" : "no dia "+date.slice(5).split("-").reverse().join("/");
+
+export function timeReply(date:string, today:string, time:string, policy:z.infer<typeof schedulingPolicySchema>, free:string[]) {
+  const day = dayLabel(date,today);
+  const weekday = new Date(date+"T12:00Z").getUTCDay();
+  const shifts = policy.intervals.filter(i=>i.day===weekday).sort((a,b)=>a.start.localeCompare(b.start));
+  if (date<today || date>datePlus(today,policy.horizonDays)) return "Essa data está fora do período de agendamento. Quer consultar os próximos horários?";
+  if (!policy.workingDays.includes(weekday) || policy.daysOff.includes(date) || !shifts.length)
+    return `Não temos atendimento ${day}. Quer que eu procure o próximo dia disponível?`;
+  if (free.includes(time)) return `Tenho esse horário livre ${day}, às ${clock(time)}. Quer agendar?`;
+  const start = minutes(time);
+  const duration = policy.durationMinutes===60 ? "uma hora" : policy.durationMinutes+" minutos";
+  const shift = shifts.find(i=>i.start<=time && time<i.end);
+  const closing = shifts[shifts.length-1].end;
+  let reason = `Às ${clock(time)} não tenho disponibilidade ${day}.`;
+  if (time<shifts[0].start) reason = `Às ${clock(time)} não consigo, pois ${day} começamos às ${clock(shifts[0].start)}.`;
+  else if (start+policy.durationMinutes>minutes(closing))
+    reason = `Às ${clock(time)} não consigo, pois a consulta dura ${duration} e ${day} encerramos às ${clock(closing)}. 😊`;
+  else if (!shift) reason = `Às ${clock(time)} estamos em intervalo ${day}.`;
+  else if (start+policy.durationMinutes>minutes(shift.end))
+    reason = `Às ${clock(time)} não consigo, pois a consulta dura ${duration} e o intervalo começa às ${clock(shift.end)}.`;
+  const distance = (slot:string) => Math.abs(minutes(slot)-start);
+  const nearest = free.slice().sort((a,b)=>distance(a)-distance(b))[0];
+  return reason + (nearest ? `\n\nConsigo te atender às ${clock(nearest)}. Esse horário funciona para você?` : " Quer que eu procure outro dia?");
 }
 
 export function createScheduling(database: Database, env: Environment, google?: GoogleCalendarProvider, channel: "whatsapp" | "simulador" = "whatsapp") {
@@ -162,8 +182,10 @@ export function createScheduling(database: Database, env: Environment, google?: 
     if (d.action === "availability") {
       const today = localDate(new Date(), c.timeZone);
       const horizon = datePlus(today, policy.horizonDays);
-      const first = d.date || today;
-      const last = d.until || d.date || horizon;
+      const exact = !d.until && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(d.start) &&
+        (!d.date || d.date===d.start.slice(0,10));
+      const first = exact ? d.start.slice(0,10) : d.date || today;
+      const last = exact ? first : d.until || d.date || horizon;
       if (!z.iso.date().safeParse(first).success || !z.iso.date().safeParse(last).success || first > last)
         return { outcome:"missing", text:"Pode me confirmar o dia e o mês que prefere?" };
       if (first > horizon || last < today) return { outcome:"empty", text:"Essa data está fora do período de agendamento. Quer consultar os próximos horários?" };
@@ -171,7 +193,13 @@ export function createScheduling(database: Database, env: Environment, google?: 
       const events = await google.events(token,c.calendarId,localToInstant(first+"T00:00",c.timeZone).toISOString(),localToInstant(datePlus(end,1)+"T00:00",c.timeZone).toISOString());
       let repeated = false;
       for (let day = first; day <= end; day = datePlus(day,1)) {
-        const slots = slotsForDay(day,c.timeZone,policy,events).map(v=>label(v,c.timeZone)).filter(v => {
+        const free = slotsForDay(day,c.timeZone,policy,events).map(v=>label(v,c.timeZone));
+        if (exact) {
+          const time = d.start.slice(-5);
+          const times = free.map(v=>v.slice(-5));
+          return {text:timeReply(day,today,time,policy,times), outcome:times.includes(time) ? undefined : "empty"};
+        }
+        const slots = free.filter(v => {
           const hour = Number(v.slice(-5,-3));
           return !d.period || (d.period==="morning" ? hour<12 : d.period==="afternoon" ? hour>=12 && hour<18 : hour>=18);
         });
@@ -179,7 +207,9 @@ export function createScheduling(database: Database, env: Environment, google?: 
         if (fresh.length) return { text: "Horários disponíveis:\n"+fresh.slice(0,3).join("\n")+"\nQual você prefere?" };
         if (slots.length) repeated = true;
       }
-      return { outcome:"empty", text: (repeated ? "Não há outros horários disponíveis nesse período." : "Não há horários disponíveis nesse período.") + " " + scheduleDescription(policy) + " Qual outro dia ou período você prefere?" };
+      const when = first===end ? dayLabel(first,today) : "nesse período";
+      const turn = d.period ? {morning:" de manhã",afternoon:" à tarde",evening:" à noite"}[d.period] : "";
+      return { outcome:"empty", text: `Não tenho ${repeated ? "outros " : ""}horários livres ${when}${turn}. Quer que eu procure em outro período?` };
     }
     if (!["book","reschedule","cancel","confirm"].includes(d.action)) return {text:"Qual operação deseja realizar?"};
     let source: GoogleEvent | undefined;
@@ -204,7 +234,12 @@ export function createScheduling(database: Database, env: Environment, google?: 
 
       const date = localDate(new Date(start),c.timeZone);
       const events = await google.events(token,c.calendarId,localToInstant(`${date}T00:00`,c.timeZone).toISOString(),localToInstant(`${datePlus(date,1)}T00:00`,c.timeZone).toISOString());
-      if (!slotsForDay(date,c.timeZone,policy,events,new Date(),source?.id).includes(start)) throw new AccessError(409,"Esse horário não está disponível. " + scheduleDescription(policy) + " Quer consultar os próximos horários?");
+      const now = new Date();
+      const free = slotsForDay(date,c.timeZone,policy,events,now,source?.id);
+      if (!free.includes(start)) {
+        const times = free.filter(v=>!source || Date.parse(v)!==Date.parse(source.start.dateTime!)).map(v=>label(v,c.timeZone).slice(-5));
+        throw new AccessError(409,timeReply(date,localDate(now,c.timeZone),d.start.slice(-5),policy,times));
+      }
       if (d.action === "book" && bookingUrl.test(d.name)) return {text:"Informe apenas o nome para a consulta."};
       if (d.action === "book" && d.name.trim().length < 2) return {text:"Qual é o seu nome para marcar a consulta?"};
     }

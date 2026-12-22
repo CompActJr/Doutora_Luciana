@@ -117,7 +117,13 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     const next=(await scheduler.prepare({...availability,period:"afternoon",shown},key,"later")).text;
     assert.match(next,/13:00/);
     for (const item of shown) assert.ok(!next.includes(item));
-    await assert.rejects(scheduler.prepare({...decision,name:"",start:date+"T20:00"},key,"closed"),/não está disponível.*Atendemos/);
+    await assert.rejects(scheduler.prepare({...decision,name:"",start:date+"T20:00"},key,"closed"),/Às 20h não consigo.*encerramos às 18h/);
+    const late=await scheduler.prepare({...availability,start:date+"T17:30",shown},key,"late");
+    assert.match(late.text,/17h30.*uma hora.*18h.*\n\nConsigo te atender às 17h\./);
+    assert.equal(late.pending,undefined);
+    const available=await scheduler.prepare({...availability,start:date+"T17:00"},key,"exact");
+    assert.match(available.text,/livre.*17h/);
+    assert.equal(available.pending,undefined);
     const invalid=await scheduler.prepare({...decision,start:date+"T28:60"},key,"invalid");
     assert.equal(invalid.outcome,"missing");
   });
@@ -392,7 +398,7 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     }
   });
   await t.test("planejar não executa e o filho não pode trocar fase, comando ou remetente",async()=>{
-    nextDecision={...decision,action:"availability",date};
+    nextDecision={...decision,action:"availability",date,start:""};
     const before=fixture.controls.inserted;
     const p=await commandFor("Horários?");
     assert.equal(p.phase,"read");
