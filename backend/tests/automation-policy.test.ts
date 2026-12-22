@@ -1,27 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { emptyPolicy, schedulingPolicySchema, slotsForDay, siteOn, visitInstructions } from "../src/modules/automation/policy.js";
-import { refineDecision } from "../src/modules/automation/classifier.js";
-import { whatsappOwner, negative, affirmative, informationOnly, patientKey, timeReply } from "../src/modules/automation/scheduling.js";
-
-test("pergunta informal sobre 17h30 usa a última data e oferece só a vaga livre mais próxima",()=>{
-  const date="2026-12-18";
-  const prior="Horários disponíveis:\n18/12/2026, 15:30\n18/12/2026, 16:30\nQual você prefere?";
-  for(const content of ["Po meu nao tem as 17 e 30?", "tem às 17h30?", "tem as 17:30?"]){
-    const d=refineDecision({action:"none",date:"",start:"",eventId:"",name:""},[
-      {role:"assistant",content:prior},{role:"user",content}
-    ],date);
-    assert.equal(d.action,"availability");
-    assert.equal(d.start,date+"T17:30");
-  }
-  const answer=timeReply(date,date,"17:30",emptyPolicy,["15:30","16:30"]);
-  assert.equal(answer,"Às 17h30 não consigo, pois a consulta dura uma hora e hoje encerramos às 18h. 😊\n\nConsigo te atender às 16h30. Esse horário funciona para você?");
-  assert.match(timeReply(date,date,"17:30",emptyPolicy,["15:30"]),/às 15h30/);
-  assert.doesNotMatch(timeReply(date,date,"17:30",emptyPolicy,[]),/16h30|Atendemos/);
-  assert.match(timeReply(date,date,"17:30",{...emptyPolicy,durationMinutes:45},[]),/45 minutos/);
-  assert.match(timeReply(date,date,"07:00",emptyPolicy,[]),/começamos às 08h30/);
-  assert.match(timeReply("2026-12-19",date,"11:00",emptyPolicy,[]),/Não temos atendimento amanhã/);
-});
+import { emptyPolicy, holiday, schedulingPolicySchema, slotsForDay, siteOn, visitInstructions } from "../src/modules/automation/policy.js";
+import { whatsappOwner, negative, affirmative, patientKey } from "../src/modules/automation/scheduling.js";
 
 test("expediente: rejeita períodos invertidos/sobrepostos e não oferece dias sem expediente",()=>{
   assert.equal(schedulingPolicySchema.safeParse({...emptyPolicy,intervals:[{day:1,start:"12:00",end:"09:00"}]}).success,false);
@@ -49,66 +29,54 @@ test("confirmação não é inferida por IA nem por frase citada; identidade fic
   assert.notEqual(patientKey("secret-a","person"),patientKey("secret-b","person"));
 });
 
-test("perguntas e hipóteses não iniciam alterações da agenda",()=>{
-  for (const text of ["Preciso cancelar, com quanto tempo preciso avisar?", "Qual o prazo para remarcar?", "Se eu cancelar pago algo?", "Não quero cancelar", "Quanto custa agendar?", "Estou pensando em cancelar"]) assert.equal(informationOnly(text),true,text);
-  for (const text of ["Mesmo fora do prazo quero cancelar", "Remarcar consulta", "Tem horário amanhã?"]) assert.equal(informationOnly(text),false,text);
-});
-
 test("respostas curtas só confirmam uma proposta inequívoca",()=>{
   for(const answer of ["SS","simmm","sium","Siiiiiuuuumm","s","sim, por favor"]) assert.ok(affirmative(answer,"book"),answer);
   for(const answer of ["nn","naooo","n","não"]) assert.ok(negative(answer),answer);
   for(const answer of ["sim?","sim mas não","sim às 10","só se for amanhã"]) assert.ok(!affirmative(answer,"book"));
   assert.notEqual(whatsappOwner("secret","5511987654321"),whatsappOwner("secret","551187654321"));
 });
-test("semana seguinte, outros horários e primeira consulta",()=>{
-  const base={action:"none" as const,date:"",name:"",start:"",eventId:""};
-  const ask=(prior:string,content:string)=>refineDecision(base,[{role:"assistant",content:prior},{role:"user",content}],"2026-12-17");
-  const week=ask("Para qual dia?","semana que vem");
-  assert.equal(week.action,"availability");assert.equal(week.date,"2026-12-21");assert.equal(week.until,"2026-12-27");
-  const more=ask("Horários disponíveis:\n21/12/2026, 11:00\nQual você prefere?","Que outros horários tem à tarde?");
-  assert.equal(more.period,"afternoon");assert.equal(more.date,"2026-12-21");assert.deepEqual(more.shown,["21/12/2026, 11:00"]);
-  assert.equal(ask("Já é paciente?","não").action,"availability");
-  assert.equal(ask("","Quem está marcado para domingo?").privateQuery,true);
-});
-
-test("O período e a escolha específica da IA prevalecem sobre palavras soltas",()=>{
-  const input={date:"2026-12-21",name:"Ana",start:"",eventId:""};
-  const d=refineDecision({...input,action:"availability",period:"morning"},[{role:"user",content:"tarde não, prefiro cedinho"}],"2026-12-18");
-  assert.equal(d.period,"morning");
-  const b=refineDecision({...input,action:"book",start:"2026-12-21T14:00"},[{role:"user",content:"dos horários disponíveis quero 14h"}],"2026-12-18");
-  assert.equal(b.action,"book");
-  assert.ok(b.start);
-});
 test("A interpretação só autoriza a proposta existente com aceite inequívoco e evidência literal",async()=>{
   const {proposalReply}=await import("../src/modules/automation/proposal-reply.js");
   const pending={action:"book" as const,eventId:"",etag:"",start:"2026-12-28T17:00:00Z",name:"Ana Teste",operationId:"qa",revision:1,generation:"qa",calendarId:"qa",policyRevision:1,expiresAt:Date.now()+60000};
   const input="opa td bão? pode prosseguir";
-  const result={intent:"accept",evidence:"pode prosseguir",unconditional:true};
+  const result={intent:"accept",evidence:"pode prosseguir",unconditional:true,other_request:""};
   const fake=(data:object)=>({model:"test",async generate(req:{input:string}){
-    assert.deepEqual(JSON.parse(req.input),{operation:"book",message:input});
+    assert.deepEqual(JSON.parse(req.input),{operation:"book",proposal:{start:"2026-12-28 14:00",weekday:"segunda-feira",name:"Ana Teste"},message:input});
     return JSON.stringify(data);
   }});
-  assert.equal(await proposalReply(fake(result),pending,input),"accept");
+  assert.equal((await proposalReply(fake(result),pending,input)).intent,"accept");
   for(const change of [{evidence:"sim"},{unconditional:false},{eventId:"outra"},{intent:"maybe"}])
-    assert.equal(await proposalReply(fake({...result,...change}),pending,input),"unclear");
-  assert.equal(await proposalReply(fake(result),{...pending,expiresAt:0},input),"expired");
-  assert.equal(await proposalReply({model:"offline",async generate(){throw new Error()}},pending,input),"unclear");
+    assert.notEqual((await proposalReply(fake({...result,...change}),pending,input)).intent,"accept");
+  assert.equal((await proposalReply(fake(result),{...pending,expiresAt:0},input)).intent,"expired");
+  assert.equal((await proposalReply({model:"offline",async generate(){throw new Error()}},pending,input)).intent,"unavailable");
+});
+
+test("Aceite que repete os dados da proposta vale; qualquer dado diferente não grava",async()=>{
+  const {proposalReply}=await import("../src/modules/automation/proposal-reply.js");
+  const pending={action:"book" as const,eventId:"",etag:"",start:"2026-12-28T17:00:00Z",name:"Ana Teste",site:"pelotas" as const,operationId:"qa",revision:1,generation:"qa",calendarId:"qa",policyRevision:1,expiresAt:Date.now()+60000};
+  // A IA fictícia aceita tudo: a conferência dos dados é do servidor.
+  const reply=(text:string)=>proposalReply({model:"yes",async generate(){return JSON.stringify({intent:"accept",unconditional:true,evidence:text,other_request:""})}},pending,text);
+  for(const text of ["confirmo, segunda dia 28 às 14h","sim, 28/12/2026 às 14:00 em Pelotas","isso, 2 da tarde","pode ser dia 28"]) assert.equal((await reply(text)).intent,"accept",text);
+  for(const text of ["confirmo às 16h","sim, terça","sim, dia 29 às 14h","sim, no cassino","confirmo 14:30","sim, amanhã às 14h"]) assert.equal((await reply(text)).intent,"change",text);
+  const split=(text:string,evidence:string,other_request:string)=>proposalReply({model:"yes",async generate(){return JSON.stringify({intent:"accept",unconditional:true,evidence,other_request})}},pending,text);
+  // O outro assunto da mesma mensagem não derruba o aceite nem se perde.
+  for(const [text,evidence,other] of [["sim, confirmo a Ana. agora marca a Lara às 15h30","sim, confirmo a Ana","agora marca a Lara às 15h30"],
+    ["sim! e quanto custa?","sim","e quanto custa?"],["pode sim, mas vcs não atendem sábado?","pode sim","vcs não atendem sábado?"],
+    ["isso, e minha mãe quer às 16h","isso","e minha mãe quer às 16h"]]) assert.deepEqual(await split(text,evidence,other),{intent:"accept",more:true},text);
+  // Mesmo que a IA separe errado, mudança, condição ou desistência da própria proposta não gravam.
+  for(const [text,evidence,other] of [["sim, às 15h30","sim","às 16h"],["sim, às 15h30","sim","às 15h30"],["sim, mas às 15h30","sim","às 15h30"],["sim, mas quero às 15h30","sim","quero às 15h30"],
+    ["sim, mas só se for às 15h30","sim","mas só se for às 15h30"],["sim, talvez","sim","talvez"],["sim, mas não quero mais","sim","não quero mais"],["sim, depende do preço","sim","depende do preço"]])
+    assert.notEqual((await split(text,evidence,other)).intent,"accept",text);
 });
 
 test("Uma negação nunca autoriza cancelar mesmo se o classificador inverter a intenção",async()=>{
   const {proposalReply,clarifyText}=await import("../src/modules/automation/proposal-reply.js");
   const pending={action:"cancel" as const,eventId:"x",etag:"1",start:"2026-12-28T17:00:00Z",name:"Ana Teste",operationId:"qa",revision:1,generation:"qa",calendarId:"qa",policyRevision:1,expiresAt:Date.now()+60000};
   for (const text of ["num quero mais","n quero","naum quero","nem pensar","sim não","sim... pera","desisti","esquece","negativo","não quero mais a consulta","nunca","deixa pra lá"]) {
-    const model={model:"inverted",async generate(){return JSON.stringify({intent:"accept",unconditional:true,evidence:text})}};
-    assert.notEqual(await proposalReply(model,pending,text),"accept",text);
+    const model={model:"inverted",async generate(){return JSON.stringify({intent:"accept",unconditional:true,evidence:text,other_request:""})}};
+    assert.notEqual((await proposalReply(model,pending,text)).intent,"accept",text);
   }
   assert.match(clarifyText("cancel"),/Mantive sua consulta/);
-});
-
-test("A busca desta semana termina no domingo mesmo se a IA não preencher a data",()=>{
-  const d=refineDecision({action:"availability",date:"",week:"current",start:"",eventId:"",name:""},[{role:"user",content:"tem vaga essa semana?"}],"2026-12-18");
-  assert.equal(d.date,"2026-12-18");
-  assert.equal(d.until,"2026-12-20");
 });
 
 test("Confirmação de presença ambígua não cancela uma consulta",async()=>{
@@ -116,8 +84,14 @@ test("Confirmação de presença ambígua não cancela uma consulta",async()=>{
   const pending={action:"cancel" as const,eventId:"x",etag:"1",start:"2026-12-28T17:00:00Z",name:"Ana Teste",operationId:"qa",revision:1,generation:"qa",calendarId:"qa",policyRevision:1,expiresAt:Date.now()+60000};
   for(const intent of ["accept","decline"]){
     const text="por mim ta confirmado sim";
-    assert.equal(await proposalReply({model:"mock",async generate(){return JSON.stringify({intent,unconditional:true,evidence:text})}},pending,text),"unclear");
+    assert.equal((await proposalReply({model:"mock",async generate(){return JSON.stringify({intent,unconditional:true,evidence:text,other_request:""})}},pending,text)).intent,"unclear");
   }
+});
+
+test("feriados nacionais são fatos para a assistente, inclusive a Sexta-feira Santa",()=>{
+  assert.equal(holiday("2026-12-25"),"Natal"); assert.equal(holiday("2027-01-01"),"Confraternização Universal");
+  assert.equal(holiday("2026-04-03"),"Sexta-feira Santa"); assert.equal(holiday("2027-03-26"),"Sexta-feira Santa");
+  for(const date of ["2026-12-24","2026-12-28","2027-03-28"]) assert.equal(holiday(date),undefined);
 });
 
 test("agenda antiga recebe padrão semanal e o contexto usa a alteração do painel sem telefones",()=>{

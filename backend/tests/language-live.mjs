@@ -19,7 +19,7 @@ async function worker(){
     const item=cases[i++];
     const pending={action:item.action,expiresAt:Date.now()+600000};
     const row={...item};
-    const actual=await proposalReply({...provider,async generate(req){
+    const {intent:actual}=await proposalReply({...provider,async generate(req){
       calls++;
       try{return await provider.generate(req)}catch(e){row.error=e.statusCode??"error";throw e}
     }},pending,item.text);

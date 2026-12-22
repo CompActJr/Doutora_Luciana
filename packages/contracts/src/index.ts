@@ -112,7 +112,7 @@ export type AutomationContentResponse = {
     behaviorRules: Pick<AssistantBehaviorRule, "id" | "text" | "revision">[];
   };
 };
-export type SimulationMessage = { role: "user" | "assistant"; content: string; requestId?: string; calendarConfirmation?: { name: string; timeZone: string }; sources?: { id: string; title: string; kind: ContentKind }[]; /** Presente quando a conversa passa para a doutora. */ handoff?: { reason: string } };
+export type SimulationMessage = { role: "user" | "assistant"; content: string; requestId?: string; calendarConfirmation?: { name: string; timeZone: string }; sources?: { id: string; title: string; kind: ContentKind }[]; /** Presente quando a conversa passa para a doutora. */ handoff?: { reason: string; /** Só a doutora é avisada: o paciente não é informado e a assistente continua. */ silent?: true } };
 export type Simulation = { id: string; mode: "demo" | "openai"; versionId: string | null; fingerprint: string; messages: SimulationMessage[]; revision: number; createdAt: string; updatedAt: string };
 export type SimulationResponse = { simulation: Simulation };
 export type SimulationsResponse = { items: Simulation[] };

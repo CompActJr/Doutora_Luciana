@@ -13,7 +13,7 @@ let opening=0,accepted=0;
 for(let i=0;i<5;i++){
   await Promise.all([0,1].map(async()=>{
     const answer=await respond(snapshot,[{role:"user",content:text}],"openai",provider);
-    const intent=await proposalReply(provider,{action:"book",expiresAt:Date.now()+600000},text);
+    const {intent}=await proposalReply(provider,{action:"book",expiresAt:Date.now()+600000},text);
     console.log(intent,answer.content);
     if(intent==="accept") accepted++;
     if(!answer.handoff && !/quis dizer|não entendi|não compreendi|repetir|agendad[ao]/i.test(answer.content) && /oi\b|olá|tudo|bem|ajudar/i.test(answer.content)) opening++;

@@ -4,8 +4,9 @@ import type { AutomationCommandRef, AutomationOutcome, AutomationPlan } from "@d
 import { Prisma, type AutomationCommand } from "../../generated/prisma/client.js";
 import type { AuthServices } from "../auth/routes.js";
 import { AccessError } from "../users/service.js";
-import { alreadyForwarded, openHandoff, isPaused, pauseMatches } from "../handoffs/service.js";
-import { conversationWindowMs, whatsappOwner, NoticeExpired, createScheduling, type CalendarDecision, type PendingBooking } from "./scheduling.js";
+import { MEMORY_MESSAGES } from "../ai/privacy.js";
+import { alertDoctor, alreadyForwarded, openHandoff, urgentNotice, isPaused, pauseMatches } from "../handoffs/service.js";
+import { conversationWindowMs, whatsappOwner, NoticeExpired, createScheduling, type PendingBooking } from "./scheduling.js";
 
 export const failureText="Não consegui concluir seu pedido agora. Vou deixar a conversa para a Dra. Luciana conferir.";
 export type Result = {action:"reply"|"ignore";text?:string;versionId?:string|null;handoff?:boolean;alert?:{id:string;number:string;text:string};deliveryId?:string;number?:string};
@@ -26,9 +27,14 @@ type Context={
   from:string;name?:string;text:string;batch:string[];revision:number;
   calendar:Awaited<ReturnType<typeof selection>>;
   history:{role:"user"|"assistant";content:string}[];
-  greeting?:string;
-  confirmed:boolean;pending:PendingBooking|null;decision?:CalendarDecision;reason?:string;result:Result;
+  confirmed:boolean;pending:PendingBooking|null;reason?:string;result:Result;
+  /** O aceite veio junto com outra pergunta ou pedido. */
+  more?:boolean;
+  /** Resultado já gravado na agenda, que nenhum encaminhamento posterior pode esconder. */
+  recorded?:string;
 };
+/** Continua a conversa depois da gravação. Definido pelo atendimento, que conhece a assistente. */
+export type Resume=(input:{ctx:{from:string;text:string;history:Context["history"]};runId:string;sessionKey:string;done:{pending:PendingBooking;text:string;more?:boolean}})=>Promise<{text:string;pending:PendingBooking|null;reason?:string}>;
 export const ignore=(runId:string)=>({operation:"ignore" as const,runId});
 export const ref=(c:AutomationCommand):AutomationCommandRef=>commandSchema.parse({
   protocolVersion:1,runId:c.runId,commandId:c.commandId,operation:c.operation,phase:c.phase
@@ -41,8 +47,9 @@ function validate(c:AutomationCommand|null,key:AutomationCommandRef){
 
 export async function savePlan(tx:Tx,runId:string,parentId:string,ctx:Context,expiresAt:Date):Promise<AutomationPlan>{
   const commit=ctx.confirmed&&ctx.pending&&!ctx.reason;
-  const operation=ctx.reason?"handoff":commit?ctx.pending!.action:ctx.decision?.action??"direct";
-  const phase=operation==="handoff"||operation==="direct"?operation:commit?"commit":["availability","list"].includes(operation)?"read":"prepare";
+  // Consultas e propostas já aconteceram na conversa. O n8n executa o que tem efeito externo.
+  const operation=ctx.reason?"handoff":commit?ctx.pending!.action:"direct";
+  const phase=operation==="handoff"||operation==="direct"?operation:"commit";
   const direct=phase==="direct";
   const changed=await tx.automationMessage.updateMany({where:{id:{in:ctx.batch},state:{in:["queued","limited"]}},data:{state:"grouped",payload:{}}});
   if(changed.count!==ctx.batch.length)throw invalid();
@@ -52,7 +59,7 @@ export async function savePlan(tx:Tx,runId:string,parentId:string,ctx:Context,ex
 }
 
 export function coordinator(database:Database,scheduling:ReturnType<typeof createScheduling>,origin:string,
-  allowed:(s:Settings|null,from:string)=>boolean,pendingEcho:(key:string)=>Promise<boolean>){
+  allowed:(s:Settings|null,from:string)=>boolean,pendingEcho:(key:string)=>Promise<boolean>,resume:Resume){
   async function active(ctx:Context,sessionKey:string){
     const settings=await database.automationSettings.findUnique({where:{id:"clinic"}});
     return settings?.revision===ctx.revision && whatsappOwner(settings.identitySecret,ctx.from)===sessionKey && allowed(settings,ctx.from) && !await pendingEcho(sessionKey);
@@ -90,32 +97,40 @@ export function coordinator(database:Database,scheduling:ReturnType<typeof creat
       };
       if(!await active(ctx,sessionKey)||await isPaused(database,ctx.from)){
         outcome="stale";ctx.result={action:"ignore"};ctx.pending=null;
+      }else if(key.operation==="handoff"&&ctx.reason===urgentNotice){
+        // A resposta da assistente segue como está, sem pausa e sem citar o aviso.
+        const alert=await alertDoctor(tx,ctx),kept=ctx.result.alert;
+        ctx.result={...ctx.result,action:"reply",...(alert?{alert:kept?{...alert,text:alert.text+"\n\n"+kept.text}:alert}:{})};
+        ctx.pending=null;
       }else if(key.operation==="handoff"){
         const opened=await openHandoff(tx,{from:ctx.from,name:ctx.name,reason:ctx.reason!,text:ctx.text},origin);
-        ctx.result=opened?.repeated ? {action:"reply",text:alreadyForwarded} : opened?{...ctx.result,action:"reply",handoff:true,...opened}:{action:"ignore"};
+        const kept=ctx.result.alert;
+        ctx.result=opened?.repeated ? {...ctx.result,action:"reply",text:ctx.recorded??alreadyForwarded} : opened?{...ctx.result,action:"reply",handoff:true,...opened}:{action:"ignore"};
+        // Um único aviso para a doutora quando há reserva no Cassino e encaminhamento na mesma resposta.
+        if(kept && opened?.alert) ctx.result.alert={...opened.alert,text:opened.alert.text+"\n\n"+kept.text};
         ctx.pending=null;
+      }else if(key.phase!=="commit"){
+        // Comando planejado por uma versão anterior da API, sem nada gravado.
+        outcome="stale";ctx.pending=null;ctx.result={action:"reply",text:"Não consegui concluir a consulta à agenda. Pode repetir seu pedido, por favor?"};
       }else if(!await matches(ctx))stale();
       else try{
-        if(key.phase==="commit"){
-          const booking = ctx.pending;
-          const notify = booking?.site==="cassino" && (booking.action==="book" || booking.action==="reschedule");
-          const recipient = notify ? await tx.handoffAlert.findUnique({where:{id:"clinic"}}) : null;
-          if (notify && !recipient) throw new AccessError(409,"Não consegui concluir a reserva no Cassino. Por favor, fale diretamente com a Dra. Luciana.");
-          ctx.result.text=await scheduling.commit(booking,sessionKey,check);
-          if (notify && recipient) {
-            const calendar = await tx.calendarConnection.findUniqueOrThrow({where:{id:"clinic"}});
-            const when = new Intl.DateTimeFormat("pt-BR",{timeZone:calendar.timeZone,dateStyle:"short",timeStyle:"short"}).format(new Date(booking.start));
-            ctx.result.alert={id:key.commandId,number:recipient.phone,text:"Cassino • Consulta " + (booking.action==="book"?"agendada":"remarcada") + " para " + when + " (" + booking.durationMinutes + " min). Confira na agenda."};
-          }
-          ctx.pending=null;
-        }else{
-          const proposal=await scheduling.prepare(ctx.decision!,sessionKey,key.runId);
-          ctx.result.text=proposal.text;
-          ctx.pending=proposal.pending??null;
-          if(!ctx.pending&&key.phase==="prepare")outcome="missing";
-          if(proposal.outcome)outcome=proposal.outcome;
+        const booking = ctx.pending;
+        const notify = booking?.site==="cassino" && (booking.action==="book" || booking.action==="reschedule");
+        const recipient = notify ? await tx.handoffAlert.findUnique({where:{id:"clinic"}}) : null;
+        if (notify && !recipient) throw new AccessError(409,"Não consegui concluir a reserva no Cassino. Por favor, fale diretamente com a Dra. Luciana.");
+        const text=ctx.recorded=ctx.result.text=await scheduling.commit(booking,sessionKey,check);
+        if (notify && recipient) {
+          const calendar = await tx.calendarConnection.findUniqueOrThrow({where:{id:"clinic"}});
+          const when = new Intl.DateTimeFormat("pt-BR",{timeZone:calendar.timeZone,dateStyle:"short",timeStyle:"short"}).format(new Date(booking.start));
+          ctx.result.alert={id:key.commandId,number:recipient.phone,text:"Cassino • Consulta " + (booking.action==="book"?"agendada":"remarcada") + " para " + when + " (" + booking.durationMinutes + " min). Confira na agenda."};
         }
+        ctx.pending=null;
         if(!await matches(ctx))stale();
+        else if(booking){
+          const next=await resume({ctx,runId:key.runId,sessionKey,done:{pending:booking,text,more:ctx.more}});
+          ctx.result.text=next.text;ctx.pending=next.pending;
+          if(next.reason){outcome="handoff";ctx.reason=next.reason;}
+        }
       }catch(e){
         ctx.pending=null;
         if (e instanceof NoticeExpired) {
@@ -161,14 +176,13 @@ export function coordinator(database:Database,scheduling:ReturnType<typeof creat
         ctx.pending=null;ctx.result={action:"reply",text:"A agenda mudou. Vamos consultar os horários novamente."};
       }
       const result=ok?ctx.result:{action:"ignore" as const};
-      if(ctx.greeting && result.text && !result.handoff) result.text=ctx.greeting+result.text;
       const ready=result.action==="reply"||!!result.alert;
       const updated=await tx.automationMessage.updateMany({where:{id:key.runId,state:"executed"},data:{
         state:ready?"ready":"ignored",result:json({...result,number:ctx.from,deliveryId:key.runId})
       }});
       if(!updated.count)return ignore(key.runId);
       if(ok){
-        const history=result.text?[...ctx.history,{role:"user",content:ctx.text},{role:"assistant",content:result.text}].slice(-12):ctx.history;
+        const history=result.text?[...ctx.history,{role:"user",content:ctx.text},{role:"assistant",content:result.text}].slice(-MEMORY_MESSAGES):ctx.history;
         const data={history:json(history),pending:!paused&&ctx.pending?json(ctx.pending):Prisma.DbNull,expiresAt:new Date(Date.now()+conversationWindowMs)};
         await tx.automationSession.upsert({where:{key:job.sessionKey},create:{key:job.sessionKey,...data},update:data});
       }

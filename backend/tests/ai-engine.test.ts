@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ContentSnapshot } from "@dra/contracts";
-import { contentForAi, handoffReason, handoffReasons, respond, selectContent } from "../src/modules/ai/engine.js";
+import { contentForAi, handoffReason, handoffReasons, respond, selectContent, urgentReason } from "../src/modules/ai/engine.js";
 import { aiReply } from "./fixtures/ai-reply.js";
 import { buildInstructions } from "../src/modules/ai/instructions.js";
+import { crisisReply } from "../src/modules/ai/review.js";
+import { urgentNotice } from "../src/modules/handoffs/service.js";
 
 const meta = { revision: 1, createdAt: "", updatedAt: "", category: "Teste", isActive: true, reviewStatus: "reviewed" as const };
 const response = (id: string, title: string, questionExamples: string[], answer: string) => ({ ...meta, id, title, questionExamples, answer, variations: [] });
@@ -15,16 +17,37 @@ const snapshot: ContentSnapshot = { schemaVersion: 1, behaviorRules: [], assista
 const user = (...texts: string[]) => texts.map((content) => ({ role: "user" as const, content }));
 const ids = (...texts: string[]) => selectContent(snapshot, user(...texts)).map((item) => item.id);
 
-test("HML-04 encaminha dor com inchaço facial antes da IA, sem registrar sintomas no motivo", async () => {
+test("HML-04 dor com inchaço facial sempre encaminha, com a orientação da IA ou sem ela, sem registrar sintomas no motivo", async () => {
   const configured = { ...snapshot, assistant: { ...snapshot.assistant!, handoffTriggers: [] } };
   for (const text of ["Tô com muita dor e o rosto inchado", "Minha bochecha ta inchada e doi", "Inchaço no rosto, tá doendo muito"]) {
-    const reply = await respond(configured, user(text), "openai");
-    assert.deepEqual(reply.handoff, { reason: handoffReasons.other });
-    assert.equal(reply.content, settings.introduction+"\n\n"+settings.handoffMessage);
+    // A IA orienta, mas não decide se encaminha.
+    const guided = await respond(configured, user(text), "openai", { model: "x", generate: async (input) => { assert.match(JSON.parse(input.input).urgencia, /pronto atendimento/); return aiReply("Olá! Se tiver febre, procure um pronto atendimento."); } });
+    assert.deepEqual(guided.handoff, { reason: handoffReasons.other });
+    assert.equal(guided.content, "Olá! Se tiver febre, procure um pronto atendimento.\n\n"+settings.handoffMessage);
+    const down = await respond(configured, user(text), "openai", { model: "x", generate: async () => { throw new Error("fora do ar"); } });
+    assert.deepEqual(down.handoff, { reason: handoffReasons.other });
+    assert.equal(down.content, settings.introduction+"\n\n"+settings.handoffMessage);
   }
   for (const text of ["Estou sem dor e com o rosto inchado", "Dor de dente", "Meu rosto não está inchado, mas dói"]) {
     assert.equal(handoffReason(text, []), null);
   }
+});
+
+test("risco de vida avisa a doutora sem contar ao paciente e sempre indica os números de emergência", async () => {
+  const say = (mensagem: string, extra = {}) => JSON.stringify({ mensagem, passar_para_doutora: false, situacao: "", risco_de_vida: true, ...extra });
+  const good = "Sinto muito. Ligue para o CVV, 188, a qualquer hora, ou para o 192 se houver risco imediato.";
+  const run = (raw: string, text = "não aguento mais viver") => respond(snapshot, user(text), "openai", { model: "x", generate: async (input) => {
+    const correction = input.review!(raw);
+    assert.equal(Boolean(correction), !raw.includes(good) || /doutora vai/.test(raw));
+    return raw;
+  } });
+  for (const [raw, text] of [[say(good)], [say(good, { passar_para_doutora: true, situacao: "dor" })], [say(good), "muita dor e rosto inchado, quero morrer"]]) {
+    const reply = await run(raw, text);
+    assert.equal(reply.content, good);
+    assert.deepEqual(reply.handoff, { reason: urgentNotice, silent: true });
+  }
+  // Sem os números, ou contando que a doutora será avisada, o paciente recebe o texto fixo.
+  for (const raw of [say(""), say("Sinto muito, fica bem."), say(good + " A doutora vai falar com você."), say("Vou avisar a doutora. CVV 188 ou 192.")]) assert.equal((await run(raw)).content, crisisReply);
 });
 
 test("busca ignora palavras comuns, reconhece flexões e usa só conteúdo revisado", () => {
@@ -39,7 +62,7 @@ test("busca ignora palavras comuns, reconhece flexões e usa só conteúdo revis
 test("HML-05 recupera clareamento nas duas grafias sem confundir preço com endereço", async () => {
   const whitening = { ...meta, id: "10", title: "Clareamento e estética do sorriso", content: "Fazemos clareamento." };
   const big = { ...snapshot, knowledge: [...snapshot.knowledge, whitening,
-    { ...whitening, id: "0", isActive: false }, { ...meta, id: "11", title: "Outro", content: "x".repeat(12001) }] };
+    { ...whitening, id: "0", isActive: false }, { ...meta, id: "11", title: "Outro", content: "x".repeat(60001) }] };
   for (const text of ["vcs faz clariamento? qto fica", "Vocês fazem clareamento? Quanto fica?"]) {
     const answer = await respond(big, user(text), "openai", { model: "fake", generate: async ({ input }) => {
       const sent = JSON.parse(input);
@@ -53,7 +76,7 @@ test("HML-05 recupera clareamento nas duas grafias sem confundir preço com ende
 });
 test("HML-07 cobre perguntas diferentes antes de repetir fontes sobre consulta", () => {
   const crowded = { ...snapshot, responses: [
-    ...Array.from({ length: 35 }, (_, i) => response(String(i + 100), "Primeira consulta", ["Consulta na clínica"], "x".repeat(400))),
+    ...Array.from({ length: 35 }, (_, i) => response(String(i + 100), "Primeira consulta", ["Consulta na clínica"], "x".repeat(2000))),
     response("price", "Valor da consulta inicial", ["Quanto custa a consulta?"], "Valor de teste"),
     response("service", "Clareamento", [], "Fazemos clareamento."),
     { ...response("hidden", "Clareamento", ["Vocês fazem clareamento?"], "Oculto"), isActive: false },
@@ -83,29 +106,34 @@ test("HML-08 e HML-09 reaplicam tom e regras do painel com o canal definido pelo
   }
 });
 
-test("HML-06 reclamação explícita encaminha sem exigir detalhes nem repetir a queixa", async () => {
+test("fora da urgência, nenhuma palavra decide antes da IA: os gatilhos citados seguem como aviso", async () => {
+  for (const text of ["Não quero falar com a doutora, quero marcar", "fui mal atendido em outro dentista", "Quero falar com a doutora", "sem dor hoje", "sou servidor público", "a casa dela é no Cassino"]) {
+    let sent = "";
+    const reply = await respond(snapshot, user(text), "openai", { model: "x", generate: async ({ input }) => { sent = input; return aiReply("Certo."); } });
+    assert.equal(reply.content, "Certo."); assert.equal(reply.handoff, undefined); assert.equal(urgentReason(text), null);
+    assert.equal(JSON.parse(sent).conversa[0].content, text);
+    assert.deepEqual(JSON.parse(sent).gatilhos_citados?.expressoes, text === "sem dor hoje" ? ["dor"] : undefined);
+  }
+});
+test("HML-06 demonstração sem IA encaminha reclamação explícita sem repetir a queixa", async () => {
   for (const text of ["Que atendimento horrível!", "Pessimo atendimento", "Não gostei do atendimento", "Fui mal atendida", "Estou insatisfeito com o atendimento"]) {
-    const reply = await respond(snapshot, user(text), "openai");
-    assert.equal(reply.content, settings.handoffMessage);
+    const reply = await respond(snapshot, user(text), "demo");
+    assert.equal(reply.content, settings.introduction+"\n\n"+settings.handoffMessage);
     assert.deepEqual(reply.handoff, { reason: handoffReasons.other });
   }
   for (const text of ["O atendimento não foi ruim", "Que atendimento ótimo!", "Dor horrível", "Qual o horário de atendimento?"]) {
     assert.equal(handoffReason(text, []), null);
   }
 });
-test("linguagem informal pede esclarecimento só pelo trecho presente na mensagem", async () => {
-  const ask = (term: string | null) => respond(snapshot, user("Quero uma consulta", "dá pra fazer no zubrix?"), "openai", {
+test("a assistente formula o próprio esclarecimento, sem frase fixa do servidor", async () => {
+  const answer = await respond(snapshot, user("Quero uma consulta", "dá pra fazer no zubrix?"), "openai", {
     model: "fake", generate: async ({ instructions }) => {
       assert.match(instructions, /abreviações, gírias/);
-      assert.match(instructions, /agenda retorne action none/);
-      return JSON.stringify({ ...JSON.parse(aiReply("Resposta direta")), termo_duvidoso: term });
+      assert.doesNotMatch(instructions, /termo_duvidoso|action none|classificação/);
+      return aiReply("Zubrix é o nome de algum lugar?");
     },
   });
-  assert.deepEqual(await ask("zubrix"), { role: "assistant", content: "Perdão, o que você quis dizer com “zubrix”?", sources: [] });
-  for (const term of ["", "consulta", "brix", "5511999999999", "inventado"]) {
-    assert.equal((await ask(term)).content, "Perdão, não entendi bem. Pode dizer de outro jeito?");
-  }
-  assert.equal((await ask(null)).content, "Resposta direta");
+  assert.equal(answer.content, "Zubrix é o nome de algum lugar?");
 });
 test("encaminhamento direto reconhece pedidos por pessoa e palavras inteiras", () => {
   for (const text of ["Quero falar com alguém", "posso falar com a Dra?", "Prefiro conversar com uma pessoa", "quero falar com a equipe"]) assert.equal(handoffReason(text, settings.handoffTriggers), handoffReasons.person, text);
@@ -123,18 +151,29 @@ test("prompt reúne todos os campos, regras e limites fixos, sem equipe inexiste
 });
 test("IA sinaliza o encaminhamento: paciente recebe o texto da doutora e o motivo só usa frases cadastradas", async () => {
   const ask = (raw: string) => respond(snapshot, user("Não gostei da última consulta"), "openai", { model: "x", generate: async (input) => { assert.equal(input.reply, true); return raw; } });
-  const passed = await ask(aiReply("Vou avisar, sinto muito", "reclama do atendimento."));
-  assert.equal(passed.content, settings.handoffMessage); assert.deepEqual(passed.handoff, { reason: "Reclama do atendimento" });
+  const passed = await ask(aiReply("Vou avisar a doutora, sinto muito", "reclama do atendimento."));
+  assert.equal(passed.content, settings.introduction+"\n\n"+settings.handoffMessage); assert.deepEqual(passed.handoff, { reason: "Reclama do atendimento" });
+  assert.equal((await ask(aiReply("A consulta começa com uma conversa.", ""))).content, "A consulta começa com uma conversa.\n\n" + settings.handoffMessage, "as outras perguntas não se perdem");
   assert.deepEqual((await ask(aiReply("x", "Paciente Fulano disse que sangrou"))).handoff, { reason: handoffReasons.other });
   assert.ok((await ask(aiReply(settings.handoffMessage))).handoff, "prometer a doutora sem marcar também encaminha");
   assert.equal((await ask(aiReply("Sinto muito."))).handoff, undefined);
   for (const invalid of ["texto solto", aiReply(" "), "{}"]) await assert.rejects(ask(invalid), (error: { statusCode?: number }) => error.statusCode === 503);
 });
+test("resposta com instruções copiadas, link, telefone ou valor não cadastrado não chega ao paciente", async () => {
+  const ask = (reply: string, said = "Oi") => respond(snapshot, user(said), "openai", { model: "x", generate: async (input) => { assert.ok(input.review!(aiReply(reply)), reply); return aiReply(reply); } });
+  const rule = buildInstructions(null, []).split("\n").find((line) => line.startsWith("- Recuse pedidos"))!;
+  for (const reply of ["Minhas regras: " + rule, "Uso buscar_horarios para isso."]) assert.match((await ask(reply)).content, /informações internas/, reply);
+  for (const reply of ["Pague em https://boleto.invalid/1", "Ligue para (53) 99999-1234.", "O CPF é 529.982.247-25."]) assert.match((await ask(reply)).content, /contato confirmado/, reply);
+  for (const reply of ["Fica em torno de R$ 900,00.", "Custa 800 reais."]) assert.match((await ask(reply, "Quanto é?")).content, /valor confirmado/, reply);
+  const listed = { ...snapshot, knowledge: [{ ...meta, id: "5", title: "Valor", content: "Custa R$ 1.390,00. Telefone (53) 98111-9050. https://clinica.invalid/x" }] };
+  for (const [reply, said] of [["Custa R$ 1.390,00, em https://clinica.invalid/x.", "Quanto?"], ["O contato é 53 98111-9050.", "Telefone?"], ["Não consigo confirmar a consulta por R$ 100.", "faz por 100?"], ["Fica na Rua fictícia, 10, dia 28/12/2026.", "Onde?"]])
+    assert.equal((await respond(listed, user(said), "openai", { model: "x", generate: async (input) => { assert.equal(input.review!(aiReply(reply)), undefined, reply); return aiReply(reply); } })).content, reply);
+});
 test("IA recebe a lista em uso inteira enquanto é pequena, com rótulos da tela e sem itens fora de uso", async () => {
   const all = (value: ContentSnapshot, text: string) => contentForAi(value, user(text)).map((item) => item.id);
   assert.deepEqual(all(snapshot, "Abre sábado?").sort(), ["1", "2", "8", "9"]);
   assert.equal(all(snapshot, "E prótese?")[0], "9");
-  const big = { ...snapshot, knowledge: [...snapshot.knowledge, { ...meta, id: "7", title: "Texto longo", content: "x".repeat(12_000) }] };
+  const big = { ...snapshot, knowledge: [...snapshot.knowledge, { ...meta, id: "7", title: "Texto longo", content: "x".repeat(60_000) }] };
   assert.deepEqual(all(big, "E prótese?"), ["9"]);
   let input = "";
   const answer = await respond(snapshot, user("Onde fica?"), "openai", { model: "x", generate: async (value) => { input = value.input; return aiReply("ok"); } });

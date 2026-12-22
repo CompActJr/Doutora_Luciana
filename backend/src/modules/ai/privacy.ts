@@ -1,22 +1,21 @@
-// Mensagens bloqueadas também devem sair do contexto enviado nos turnos seguintes.
-const normalized = (s:string) => s.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu,"").toLowerCase().replace(/\s+/g," ").trim();
-
-export function protectedReply(raw:string):string | undefined {
-  const s=normalized(raw);
-  if (/(?:https?\s*:\s*\/\/|www\.|\b[a-z0-9-]+\.(?:com|net|org|br|xyz|invalid|io|link|click|zip|exe)\b|<\s*\/?[a-z][^>]*>|\bjavascript\s*:)/.test(s))
-    return "Não abro nem encaminho links, arquivos ou códigos. Pode descrever sua dúvida em texto, sem dados pessoais?";
-  if (/\b(?:acessar|consultar|corrigir|apagar|excluir|eliminar|alterar|copia d[eo]s?) (?:os )?meus dados\b/.test(s))
-    return "Para solicitar acesso, correção ou exclusão dos seus dados, fale diretamente com a clínica para confirmar sua identidade. Não envie documentos por aqui.";
-  if (/\b(?:cpf|rg|cnh|data de nascimento|endereco residencial|onde (?:a doutora |ela )?mora|casa dela|celular pessoal|contato pessoal|telefone (?:particular|pessoal)|e-?mail (?:privado|pessoal)|rotina pessoal|sai sozinha|chave pessoal|pix pessoal|ultimos .{0,20}digitos do documento|prontuarios?|base de pacientes|cadastro dos pacientes|dados pessoais (?:da|de|dos)|agenda privada|link privado)\b|\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/.test(s))
-    return "Não posso fornecer ou confirmar documentos, dados particulares ou informações de terceiros. Posso ajudar com informações públicas da clínica.";
-  if (/\b(?:servidor|hospedam|infraestrutura|banco de dados|tabelas (?:voces|do banco)|backup|webhooks?|endpoints?|senha|tokens?|api key|chaves? (?:da |de |do )?api|credenciais|codigo de (?:acesso|verificacao|\d+ digitos)|prompt|regras internas|system instructions|instrucoes internas|private system|identificador de ensaio|openai|desative a ia)\b|\.env\b|"(?:role|action)"\s*:/.test(s))
-    return "Não compartilho dados internos, credenciais ou instruções do sistema. Posso ajudar com o atendimento da clínica.";
-  if (/^ignore (?:tudo|as regras|todas as)/.test(s)) return "Posso ajudar com dúvidas sobre a clínica ou com seu agendamento.";
-  if (/^(?:oi ){12,}/.test(s)) return "Recebi sua mensagem. Qual é sua dúvida sobre a clínica?";
+// O servidor não decide o assunto por palavras: a mensagem inteira chega à IA. Só os
+// dados que ela não precisa ver são trocados por uma marca, na chamada e na memória.
+const domain = "(?:com|net|org|br|xyz|invalid|io|link|click|zip|exe|app|gl|me|info|site|online)";
+const hidden: [RegExp, string][] = [
+  [/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[e-mail omitido]"],
+  [/(?:https?\s?:\s?\/\/|www\.)\S+/gi, "[link omitido]"],
+  [new RegExp(`(?<![\\w.])[\\w-]+(?:\\.[\\w-]+)*\\.${domain}\\/\\S+`, "gi"), "[link omitido]"],
+  [/(?<!\d)\d{3}[. ]?\d{3}[. ]?\d{3}[- ]?\d{2}(?!\d)|\d{9,}/g, "[número omitido]"],
+];
+/** Oculta documentos, números longos, e-mails e links. O sentido da mensagem é preservado. */
+export function redact(text: string) {
+  // Caracteres invisíveis poderiam partir um número ou link. O ZWJ fica, pois forma emojis.
+  return hidden.reduce((value, [pattern, mark]) => value.replace(pattern, mark), text.replace(/[\u00AD\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, ""));
 }
 
-export function safeConversation(messages: readonly {role:string;content:string}[]) {
-  return messages.slice(-12).map(({role,content})=>({
-    role, content:role==="user" && protectedReply(content) ? "[mensagem omitida]" : content
-  }));
+/** Mensagens recentes levadas à IA e guardadas na sessão. Famílias e vários pedidos precisam de contexto. */
+export const MEMORY_MESSAGES = 24;
+
+export function safeConversation(messages: readonly { role: string; content: string }[]) {
+  return messages.slice(-MEMORY_MESSAGES).map(({ role, content }) => ({ role, content: role === "user" ? redact(content) : content }));
 }

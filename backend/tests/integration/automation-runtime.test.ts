@@ -17,6 +17,8 @@ import { createAuth } from "../../src/modules/auth/auth.js";
 import { createTestOwner } from "../fixtures/owner.js";
 import { fingerprint } from "../../src/modules/content/versions.js";
 import type { ContentSnapshot } from "@dra/contracts";
+import type { AiInput } from "../../src/modules/ai/provider.js";
+import { agendaModel } from "../fixtures/agenda-model.js";
 
 function testRuntime(services:Parameters<typeof createAutomationRuntime>[0]){
   const runtime=createAutomationRuntime(services);
@@ -52,81 +54,97 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
   let eventId="";
   let proposal=await scheduler.prepare(decision,key,"job-book");
   const snapshot:ContentSnapshot={schemaVersion:1,responses:[],knowledge:[],assistant:{id:"clinic",displayName:"Assistente",introduction:"Sou a assistente virtual.",tone:"Curto",boundaries:"Não diagnosticar",handoffTriggers:[],handoffMessage:"Vou deixar sua mensagem para a doutora.",schedulingInstructions:"Atendimento pelo painel.",revision:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()},behaviorRules:[]};
-  const openingRequest = "Quero agendar um horario com a doutora";
   const greeting = "Olá! Sou a assistente virtual.";
   snapshot.assistant!.introduction = greeting + " Como posso ajudar?";
-  const openingReply = greeting + "\n\nHorários disponíveis:";
   const prior=await database.contentRelease.findUnique({where:{id:"clinic"}});
   const version=await database.contentVersion.create({data:{snapshot:JSON.parse(JSON.stringify(snapshot)),fingerprint:fingerprint(snapshot),note:"Fixture runtime",actorId:owner.id}});
   await database.contentRelease.upsert({where:{id:"clinic"},create:{id:"clinic",versionId:version.id},update:{versionId:version.id}});
   let calls=0,failure=false;
-  let nextDecision={action:"none",date:"",start:"",eventId:"",name:""};
-  const provider={model:"fake",async generate(input:{calendarDecision?:boolean;proposalReply?:boolean;input?:string}){
-    calls++;
-    if(input.proposalReply){
-      const {message}=JSON.parse(input.input!);
-      return JSON.stringify({intent:"accept",unconditional:true,evidence:message});
-    }
-    if(failure)throw new Error("PRIVATE PROVIDER DIAGNOSTIC");return input.calendarDecision?JSON.stringify(nextDecision):JSON.stringify({mensagem:"Resposta fictícia",passar_para_doutora:false,situacao:""});}};
+  // A IA fictícia usa as ferramentas reais conforme a decisão de cada teste.
+  const none={action:"none",date:"",start:"",eventId:"",name:""};
+  let nextDecision:Parameters<typeof agendaModel>[1]=none;
+  const inputs:AiInput[]=[];
+  const provider={model:"fake",async generate(input:AiInput){
+    calls++;inputs.push(input);
+    if(input.proposalReply)return JSON.stringify({intent:"accept",unconditional:true,evidence:JSON.parse(input.input).message,other_request:""});
+    if(failure)throw new Error("PRIVATE PROVIDER DIAGNOSTIC");
+    return agendaModel(input,nextDecision);
+  }};
   const services={database,env,calendarProvider:google,aiProvider:provider,auth:createAuth(database,env),resetEmailEnabled:false};
   const app=createApp({logger:false,checkDatabase:async()=>{},authServices:services});
   t.after(async()=>{await app.close();await database.whatsappSafety.deleteMany();await database.whatsappPreference.deleteMany();await database.automationMessage.deleteMany();await database.automationSession.deleteMany();await database.automationSettings.deleteMany();await database.whatsappHandoff.deleteMany();await database.handoffAlert.deleteMany();await database.calendarConnection.deleteMany();if(prior)await database.contentRelease.update({where:{id:"clinic"},data:{versionId:prior.versionId}});else await database.contentRelease.deleteMany();await database.$disconnect();});
   await t.test("proposta não grava; Sim grava aguardando e repetição não duplica",async()=>{
-    assert.match(proposal.text,/confirma/);assert.equal(fixture.controls.inserted,0);
+    assert.match(proposal.text!,/confirma/);assert.equal(fixture.controls.inserted,0);
     assert.match(await scheduler.commit(proposal.pending,key),/agendada/);assert.equal(fixture.controls.inserted,1);
     eventId=[...fixture.records.keys()][0];assert.equal(readAppointmentStatus(fixture.records.get(eventId)!).appointmentStatus,"waiting");
     await scheduler.commit(proposal.pending,key);assert.equal(fixture.controls.inserted,1);
   });
   await t.test("outro WhatsApp não consulta nem altera a consulta",async()=>{
-    assert.match((await scheduler.prepare({...decision,action:"list"},other,"list-other")).text,/Não encontrei/);
+    assert.deepEqual((await scheduler.context(other)).appointments,[]);
     await assert.rejects(scheduler.prepare({...decision,action:"cancel",eventId},other,"other"));
     await assert.rejects(scheduler.commit(proposal.pending,other),/proposta/);
     await assert.rejects(scheduler.commit({...proposal.pending,name:"Outra pessoa"},key),/proposta/);
     await assert.rejects(scheduler.commit({...proposal.pending,proof:undefined},key),/proposta/);
     const link=await scheduler.prepare({...decision,start:later,name:"https://calendar.app.google/teste"},key,"link");
     assert.ok(!link.pending);
-    assert.doesNotMatch(link.text,/calendar\.app/);
+    assert.deepEqual(link.problem,{falta:"nome"});
     const initial=await scheduler.context(key);
     const changed={...decision,action:"cancel" as const,eventId,visibleVersions:[{id:eventId,etag:"old"}]};
     await assert.rejects(scheduler.prepare(changed,key,"stale-version"),{statusCode:409});
     const near=whatsappOwner(settings.identitySecret,"551187654321");
     assert.deepEqual((await scheduler.context(near)).appointments,[]);
     await assert.rejects(scheduler.prepare({...decision,action:"reschedule",eventId,start:later},near,"near"));
+    // Pedido sobre outra pessoa nunca alcança a única consulta de quem escreve.
+    for(const name of ["Bia Neblina","Bia","Paciente Neblina"]){
+      const stranger=await scheduler.context(key,{name,said:"cancela a consulta de "+name});
+      assert.equal(stranger.otherName,true,name);assert.deepEqual(stranger.appointments,[],name);
+    }
+    for(const name of [null,"Paciente","paciente ficticio","Paciente Fictício da Silva"]) assert.deepEqual((await scheduler.context(key,{name})).appointments.map(e=>[e.id,e.patient]),[[eventId,"Paciente"]],String(name));
+    assert.match((await scheduler.prepare({...decision,action:"cancel",eventId},key,"whose")).text!,/cancelar a consulta de Paciente de /);
     const move=await scheduler.prepare({...decision,action:"reschedule",eventId,start:later},key,"move-test");
     await assert.rejects(scheduler.commit(move.pending,near));
     const family={...fixture.records.get(eventId)!,id:"family",summary:"Consulta - Bia Teste"};
     fixture.records.set(family.id,family);
     try {
-      const snapshotList=await scheduler.prepare({...decision,action:"list",visibleVersions:initial.visibleVersions},key,"snapshot");
-      assert.equal(snapshotList.text.split("\n").length,1);
-      const hidden=await scheduler.context(key,"Quero remarcar");
+      await assert.rejects(scheduler.prepare({...decision,action:"cancel",eventId:"family",visibleVersions:initial.visibleVersions},key,"snapshot"),{statusCode:409});
+      const hidden=await scheduler.context(key,{said:"Quero remarcar"});
       assert.deepEqual(hidden.appointments,[]);
-      const blocked=await scheduler.prepare({...decision,action:"reschedule",eventId,start:later,verifiedIds:hidden.verifiedIds},key,"blocked");
-      assert.match(blocked.text,/nome completo/);
-      assert.ok(!blocked.pending);
-      const verified=await scheduler.context(key,"Quero remarcar para Bia Teste");
+      assert.equal(hidden.needsName,true);
+      await assert.rejects(scheduler.prepare({...decision,action:"reschedule",eventId,start:later,verifiedIds:hidden.verifiedIds},key,"blocked"),{statusCode:409});
+      const said="Quero remarcar para Bia Teste";
+      const verified=await scheduler.context(key,{name:"Bia Teste",said});
       assert.deepEqual(verified.appointments.map(e=>e.id),["family"]);
-      assert.deepEqual((await scheduler.context(other,"Bia Teste")).appointments,[]);
+      // O nome precisa ter sido escrito pelo paciente, não apenas informado pela IA.
+      assert.deepEqual((await scheduler.context(key,{name:"Bia Teste",said:"Quero remarcar"})).appointments,[]);
+      assert.deepEqual((await scheduler.context(key,{name:null,said})).appointments,[]);
+      assert.deepEqual((await scheduler.context(other,{name:"Bia Teste",said})).appointments,[]);
     } finally { fixture.records.delete(family.id); }
   });
-  await t.test("só horários livres, paginação no mesmo dia, expediente antes do nome",async()=>{
-    const availability = {...decision,action:"availability" as const,date,start:""};
-    const first=(await scheduler.prepare(availability,key,"first")).text;
-    assert.doesNotMatch(first,/09:00|America|reserva depende/);
-    const shown=first.split("\n").slice(1,-1);
-    assert.equal(shown.length,3);
-    const next=(await scheduler.prepare({...availability,period:"afternoon",shown},key,"later")).text;
-    assert.match(next,/13:00/);
-    for (const item of shown) assert.ok(!next.includes(item));
-    await assert.rejects(scheduler.prepare({...decision,name:"",start:date+"T20:00"},key,"closed"),/Às 20h não consigo.*encerramos às 18h/);
-    const late=await scheduler.prepare({...availability,start:date+"T17:30",shown},key,"late");
-    assert.match(late.text,/17h30.*uma hora.*18h.*\n\nConsigo te atender às 17h\./);
-    assert.equal(late.pending,undefined);
-    const available=await scheduler.prepare({...availability,start:date+"T17:00"},key,"exact");
-    assert.match(available.text,/livre.*17h/);
-    assert.equal(available.pending,undefined);
-    const invalid=await scheduler.prepare({...decision,start:date+"T28:60"},key,"invalid");
-    assert.equal(invalid.outcome,"missing");
+  await t.test("agenda devolve fatos: vagas livres, motivo e próximas opções, sem expor consultas",async()=>{
+    const ask=(d:object)=>scheduler.availability({site:"pelotas",firstVisit:false,from:date,until:date,...d},key) as Promise<{falta?:string;erro?:string;duracao_minutos:number;dias:{data:string;horarios:string[];expediente?:string[]}[];ha_mais_dias?:boolean;periodo_pedido:{motivo:string;expediente?:string[]}[];proximas_opcoes:{data:string;horarios:string[]}[]}>;
+    const day=await ask({});
+    assert.equal(day.dias.length,1);
+    assert.ok(!day.dias[0].horarios.includes("09:00"),"horário ocupado não aparece");
+    assert.ok(day.dias[0].horarios.includes("17:00")&&!day.dias[0].horarios.includes("17:30"));
+    assert.deepEqual(day.dias[0].expediente,["09:00 às 18:00"]);
+    assert.doesNotMatch(JSON.stringify(day),/fictício|draPatientKey|etag|"id"|America/);
+    assert.deepEqual((await ask({period:"afternoon"})).dias[0].horarios,["12:00","13:00","14:00","15:00","16:00","17:00"]);
+    const night=await ask({period:"evening"});
+    assert.deepEqual(night.dias,[]);assert.ok(night.proximas_opcoes.length,"sem o turno pedido, traz alternativas");
+    assert.equal((await ask({firstVisit:true})).duracao_minutos,90);
+    assert.equal((await ask({from:undefined,until:undefined})).ha_mais_dias,true);
+    const far=await ask({from:datePlus(date,300),until:datePlus(date,300)});
+    assert.match(far.periodo_pedido[0].motivo,/fora do período/);assert.ok(far.proximas_opcoes.length);
+    assert.equal((await ask({site:null})).falta,"cidade");
+    assert.equal((await ask({firstVisit:null})).falta,"primeira_consulta");
+    assert.ok((await ask({from:"2026-02-31"})).erro);
+    for(const [start,problem] of [[date+"T20:00",/não está livre/],[date+"T17:30",/não está livre/],[date+"T28:60",/data real/],[datePlus(date,300)+"T10:00",/fora do período/]] as const){
+      const refused=await scheduler.prepare({...decision,start},key,"refused");
+      assert.equal(refused.pending,undefined);assert.match(JSON.stringify(refused.problem),problem);
+    }
+    assert.ok(!(await ask({eventId})).dias[0].horarios.includes("08:00"));
+    assert.ok((await ask({eventId})).dias[0].horarios.includes("09:00"),"remarcar não esbarra na própria consulta");
+    await assert.rejects(scheduler.availability({eventId},other),{statusCode:409});
   });
   await t.test("confirma, remarca e cancela usando status privado sem excluir",async()=>{
     const confirm=await scheduler.prepare({...decision,action:"confirm",eventId},key,"confirm");await scheduler.commit(confirm.pending,key);
@@ -169,15 +187,6 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
   });
   const runtime=testRuntime(services);
   const queue=async(text:string,messageId:string=randomUUID(),from="5511987654321")=>{const r=await runtime.enqueue({from,messageId,text});if("id"in r)await database.automationMessage.update({where:{id:r.id},data:{availableAt:new Date(0)}});return r;};
-  const vague="Sou paciente e quero saber sobre a consulta.";
-  let clarification="";
-  await t.test("WhatsApp esclarece dúvida vaga sem usar IA",async()=>{
-    const beforeCalls=calls;
-    const wa=await runtime.process((await queue(vague,randomUUID(),"5511987654123")).id!);
-    clarification=wa.text!;
-    assert.match(clarification,/conferir o horário.*agendar.*como funciona/);
-    assert.equal(calls,beforeCalls);
-  });
   await t.test("token de serviço obrigatório e sessão não libera ações",async()=>{
     assert.equal((await app.inject({method:"POST",url:"/api/v1/automation/whatsapp/messages",payload:{from:"5511987654321",messageId:"one",text:"oi"}})).statusCode,401);
     assert.equal((await app.inject({url:"/api/v1/automation-settings",headers:{authorization:`Bearer ${token}`}})).statusCode,401);
@@ -213,35 +222,84 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     const echo=await runtime.enqueue({from:"5511987654321",messageId:"bot-echo",text:"Resposta",fromMe:true});await database.automationMessage.update({where:{id:echo.id},data:{availableAt:new Date(0)}});await runtime.process(echo.id!);
     assert.equal(await database.whatsappHandoff.count(),0);
   });
-  await t.test("conversa IA preserva a proposta ambígua e só grava após aceite informal, sem repetir ação",async()=>{
+  await t.test("resposta com condição encerra a proposta, a assistente prepara outra e só o aceite grava",async()=>{
     const from="5511987654123";
     nextDecision={...decision,start:date+"T13:00"};
     const before=fixture.controls.inserted;
     const ask=await queue("Quero marcar às 13h, meu nome é Paciente fictício","ask-book",from);const proposed=await runtime.process(ask.id!);assert.match(proposed.text!,/confirma/);assert.equal(fixture.controls.inserted,before);
-    nextDecision={action:"none",date:"",start:"",eventId:"",name:""};
-    const hold=await queue("sim mas só se for de tarde",randomUUID(),from);
-    assert.match((await runtime.process(hold.id!)).text!,/exatamente/);
+    nextDecision={...decision,start:date+"T16:00"};
+    const hold=await queue("sim mas só se for às 16h",randomUUID(),from);
+    assert.match((await runtime.process(hold.id!)).text!,/Você confirma.*16:00/s);
+    const state=JSON.parse(inputs.at(-1)!.input).estado.proposta_anterior;
+    assert.equal(state.inicio,date+"T13:00");assert.match(state.situacao,/nada foi gravado/);
     assert.equal(fixture.controls.inserted,before);
-    const yes=await queue("poder se ss","yes-book",from);assert.match((await runtime.process(yes.id!)).text!,/agendada/);assert.equal(fixture.controls.inserted,before+1);await runtime.process(yes.id!);assert.equal(fixture.controls.inserted,before+1);
+    nextDecision=none;
+    const yes=await queue("poder se ss","yes-book",from);assert.match((await runtime.process(yes.id!)).text!,/agendada.*16:00/);assert.equal(fixture.controls.inserted,before+1);await runtime.process(yes.id!);assert.equal(fixture.controls.inserted,before+1);
+    const again=await queue("sim",randomUUID(),from);
+    assert.equal((await runtime.process(again.id!)).text,"Resposta fictícia");assert.equal(fixture.controls.inserted,before+1);
+  });
+  await t.test("mudar de assunto encerra a proposta e um sim posterior não grava",async()=>{
+    const from="5511987654123",before=fixture.controls.inserted;
+    nextDecision={...decision,start:date+"T14:00"};
+    const ask=await queue("Marca às 14h para Paciente fictício",randomUUID(),from);assert.match((await runtime.process(ask.id!)).text!,/confirma/);
+    nextDecision=none;
+    const side=await queue("Tem 2 vagas de estacionamento?",randomUUID(),from);await runtime.process(side.id!);
+    const yes=await queue("sim",randomUUID(),from);assert.equal((await runtime.process(yes.id!)).text,"Resposta fictícia");
+    assert.equal(fixture.controls.inserted,before);
+  });
+  await t.test("duas pessoas na mesma mensagem: consultas independentes, uma confirmação por vez e continuação",async()=>{
+    const from="5511987654322",wed=datePlus(date,5),before=fixture.controls.inserted;
+    let used:unknown[]=[];
+    const pair=testRuntime({...services,aiProvider:{model:"casal",async generate(input:AiInput){
+      const call=(name:string,args:object)=>input.tools!.find(tool=>tool.name===name)!.run(args);
+      const recorded=JSON.parse(input.input).estado.acabou_de_gravar;
+      if(recorded){
+        assert.equal(recorded.ainda_falta,"marcar o marido Paulo Teste no Cassino");
+        assert.deepEqual(await call("preparar_agendamento",{nome:"Paulo Teste",cidade:"cassino",primeira_consulta:true,inicio:wed+"T09:00",depois_de_confirmar:null}).then(value=>(value as {preparado:boolean}).preparado),true);
+        return JSON.stringify({mensagem:"Agora a do seu marido.",passar_para_doutora:false,situacao:""});
+      }
+      const search={de:null,ate:null,turno:null,consulta:null};
+      const own=await call("buscar_horarios",{...search,cidade:"pelotas",primeira_consulta:false});
+      const spouse=await call("buscar_horarios",{...search,cidade:"cassino",primeira_consulta:true});
+      const first=await call("preparar_agendamento",{nome:"Marina Teste",cidade:"pelotas",primeira_consulta:false,inicio:date+"T12:00",depois_de_confirmar:"marcar o marido Paulo Teste no Cassino"});
+      const second=await call("preparar_agendamento",{nome:"Paulo Teste",cidade:"cassino",primeira_consulta:true,inicio:wed+"T09:00",depois_de_confirmar:null});
+      const invented=await call("preparar_agendamento",{nome:"Nome Inventado",cidade:"pelotas",primeira_consulta:false,inicio:date+"T12:00",depois_de_confirmar:null});
+      used=[own,spouse,first,second,invented];
+      return JSON.stringify({mensagem:"Começo pela sua.",passar_para_doutora:false,situacao:""});
+    }}});
+    const q=await queue("Marina Teste em Pelotas, e meu marido Paulo Teste no Cassino",randomUUID(),from);
+    const proposed=await pair.process(q.id!);
+    assert.match(proposed.text!,/^Começo pela sua\.\n\nVocê confirma.*Marina Teste\?$/s);
+    assert.match(JSON.stringify(used[0]),/"cidade":"Pelotas","duracao_minutos":60/);
+    assert.match(JSON.stringify(used[1]),/"cidade":"Cassino","duracao_minutos":90/);
+    assert.match(JSON.stringify(used[3]),/uma por vez/i);
+    assert.deepEqual((used[4] as {falta:string}).falta,"nome");
+    const yes=await queue("sim",randomUUID(),from);
+    assert.match((await pair.process(yes.id!)).text!,/agendada.*\n\nAgora a do seu marido\.\n\nVocê confirma.*Paulo Teste\?$/s);
+    assert.equal(fixture.controls.inserted,before+1);
+    const both=await queue("sim",randomUUID(),from);
+    // Sem outro WhatsApp cadastrado para avisar a doutora, o Cassino não é gravado.
+    assert.match((await pair.process(both.id!)).text!,/Não consegui concluir a reserva no Cassino/);
+    assert.equal(fixture.controls.inserted,before+1);
   });
   await t.test("Cassino toda quarta, primeira consulta e aviso após confirmação",async()=>{
     const wed=datePlus(date,5), from="5511987654123";
-    assert.match((await scheduler.prepare({...decision,site:null},key,"city")).text,/cidade/);
-    assert.match((await scheduler.prepare({...decision,firstVisit:null},key,"type")).text,/paciente/);
+    assert.deepEqual((await scheduler.prepare({...decision,site:null},key,"city")).problem,{falta:"cidade"});
+    assert.deepEqual((await scheduler.prepare({...decision,firstVisit:null},key,"type")).problem,{falta:"primeira_consulta"});
     for(const day of [wed,datePlus(wed,7)]) {
       const blocked=await scheduler.prepare({...decision,start:day+"T09:00"},key,"blocked");
       assert.equal(blocked.pending,undefined);
-      assert.match(blocked.text,/só no Cassino/);
+      assert.match(JSON.stringify(blocked.problem),/atendimento é em Cassino/);
     }
-    const cycle={...policy,cassinoAnchor:wed};
+    const cycle={...policy,cassinoAnchor:wed,firstVisitMinutes:105};
     await database.automationSettings.update({where:{id:"clinic"},data:{policy:cycle}});
     try {
-      const request={...decision,site:"cassino" as const,firstVisit:true,start:"",date:wed};
-      const slots=await scheduler.prepare(request,key,"available");
-      assert.match(slots.text,/somente às quartas-feiras/);
-      assert.doesNotMatch(slots.text,/quinzenal|alternada|15 em 15/i);
+      const request={site:"cassino" as const,firstVisit:true,from:wed,until:wed};
+      const slots=JSON.stringify(await scheduler.availability(request,key));
+      assert.match(slots,/"duracao_minutos":105.*quarta-feira/);
+      assert.doesNotMatch(slots,/quinzenal|alternada|15 em 15/i);
       const off=datePlus(wed,7);
-      assert.equal((await scheduler.prepare({...request,date:off,start:off+"T09:00"},key,"off")).pending,undefined);
+      assert.equal((await scheduler.prepare({...decision,...request,start:off+"T09:00"},key,"off")).pending,undefined);
       assert.ok((await scheduler.prepare({...decision,start:off+"T09:00"},key,"other")).pending);
     } finally {
       await database.automationSettings.update({where:{id:"clinic"},data:{policy}});
@@ -251,7 +309,7 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     await database.handoffAlert.create({data:{phone:"5521912345678"}});
     try{
       nextDecision=visit;
-      const ask=await queue("Primeira consulta no Cassino",randomUUID(),from);
+      const ask=await queue("Primeira consulta no Cassino, Paciente fictício",randomUUID(),from);
       const proposed=await runtime.process(ask.id!);
       assert.match(proposed.text!,/90 minutos, no Cassino/);
       assert.equal(proposed.alert,undefined);
@@ -265,19 +323,51 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
       fixture.records.delete(event.id);
     } finally {
       await database.handoffAlert.deleteMany();
-      nextDecision={action:"none",date:"",start:"",eventId:"",name:""};
+      nextDecision=none;
     }
   });
-  await t.test("HML-04 e HML-06 encaminham antes da classificação e da agenda",async()=>{
+  await t.test("HML-04 e HML-06: urgência e reclamação encaminham sem consultar a agenda, mesmo que a IA não marque a urgência",async()=>{
     const before=calls, queries=usedCalendars.length;
     for(const text of ["Tô com muita dor e o rosto inchado","Que atendimento horrível!"]){
       const q=await queue(text);
       const result=await runtime.process(q.id!);
       assert.equal(result.handoff,true);
-      assert.equal(result.text,snapshot.assistant!.handoffMessage);
-      assert.equal(calls,before);
+      assert.ok(result.text!.endsWith(snapshot.assistant!.handoffMessage));
+      assert.equal(calls,before+(text.includes("horrível")?2:1));
       assert.equal(usedCalendars.length,queries);
       await database.whatsappHandoff.deleteMany();
+    }
+  });
+  await t.test("mensagem de risco avisa a doutora uma vez, sem pausar nem contar ao paciente, e não esconde encaminhamento comum",async()=>{
+    const from="5511987654322",text="Sinto muito. Ligue para o CVV, 188, ou para o 192 se houver risco imediato.";
+    const alertWas=await database.handoffAlert.findUnique({where:{id:"clinic"}});
+    await database.handoffAlert.upsert({where:{id:"clinic"},create:{id:"clinic",phone:"5521912345678"},update:{phone:"5521912345678"}});
+    let crisis=true;const states:Record<string,unknown>[]=[];
+    const care=testRuntime({...services,aiProvider:{model:"risco",async generate(input:AiInput){
+      states.push(JSON.parse(input.input).estado);
+      return JSON.stringify({mensagem:crisis?text:"",passar_para_doutora:!crisis,situacao:"",risco_de_vida:crisis});
+    }}});
+    const say=async(message:string)=>care.process((await queue(message,randomUUID(),from)).id!);
+    try{
+      for(const pauseEnabled of [true,false]){
+        await database.whatsappHandoff.deleteMany();crisis=true;
+        await database.handoffSettings.upsert({where:{id:"clinic"},create:{id:"clinic",pauseEnabled},update:{pauseEnabled}});
+        const first=await say("não aguento mais viver");
+        assert.equal(first.text,text);assert.equal(first.handoff,undefined);
+        assert.equal(first.alert?.number,"5521912345678");
+        assert.match(first.alert!.text,/atenção o quanto antes/);assert.doesNotMatch(first.alert!.text,/viver|188|CVV|morr/i);
+        // A assistente segue respondendo, sem repetir o aviso.
+        const again=await say("é sério");
+        assert.equal(again.text,text);assert.equal(again.alert,undefined);
+        assert.notEqual(states.at(-1)?.ja_encaminhado,true);
+        crisis=false;
+        const normal=await say("quero falar com a doutora");
+        assert.equal(normal.handoff,true);assert.ok(normal.alert);
+      }
+      assert.doesNotMatch(JSON.stringify(await database.whatsappHandoff.findMany()),/viver|CVV/);
+    }finally{
+      await database.whatsappHandoff.deleteMany();await database.handoffSettings.deleteMany();
+      if(!alertWas)await database.handoffAlert.deleteMany();else await database.handoffAlert.update({where:{id:"clinic"},data:{phone:alertWas.phone}});
     }
   });
   await t.test("falha da IA gera resposta fixa e pausa sem vazar diagnóstico",async()=>{
@@ -391,7 +481,7 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
   await t.test("histórico evita nova saudação até vencerem 24 horas de inatividade",async()=>{
     const from="5511987654563";
     const api=testRuntime({...services,aiProvider:{model:"fixture",async generate(input){
-      if(input.calendarDecision)return JSON.stringify({...decision,action:"none"});
+      assert.equal(input.instructions.includes(greeting),!JSON.parse(input.input).conversa.some((m:{role:string})=>m.role==="assistant"));
       return JSON.stringify({mensagem:"Olá! Resposta.",passar_para_doutora:false,situacao:""});
     }}});
     const ask=async()=>api.process((await queue("Oi",randomUUID(),from)).id!);
@@ -402,26 +492,6 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     assert.equal((await ask()).text,"Resposta.");
     await database.automationSession.update({where:{key:sessionKey},data:{expiresAt:new Date(0)}});
     assert.equal((await ask()).text,"Olá! Resposta.");
-  });
-  await t.test("WhatsApp apresenta a assistente uma única vez ao começar pelo agendamento", async () => {
-    const ask = async (text: string) => runtime.process((await queue(text, randomUUID(), "5511987654568")).id!);
-    nextDecision = { ...decision, action: "availability", start: "" };
-    assert.ok((await ask(openingRequest)).text!.startsWith(openingReply));
-    nextDecision = { ...nextDecision, date };
-    assert.match((await ask(date)).text!, /^Horários disponíveis/);
-    const sessionKey = whatsappOwner(settings.identitySecret,"5511987654568");
-    await database.automationSession.update({ where: { key: sessionKey }, data: { expiresAt: new Date(0) } });
-    nextDecision = { ...nextDecision, date: "" };
-    assert.ok((await ask(openingRequest)).text!.startsWith(openingReply));
-  });
-  await t.test("perguntar o prazo não abre proposta de cancelamento",async()=>{
-    nextDecision={...decision,action:"cancel"};
-    const p=await commandFor("Preciso cancelar, com quanto tempo preciso avisar?", "5511987654560");
-    assert.equal(p.operation,"direct");
-    await runtime.finalize(p);
-    const job=await database.automationMessage.findUniqueOrThrow({where:{id:p.runId}});
-    const session=await database.automationSession.findUniqueOrThrow({where:{key:job.sessionKey}});
-    assert.equal(session.pending,null);
   });
   await t.test("cancelar ou remarcar fora do prazo abre pausa e preserva a consulta, mesmo sem nova data",async()=>{
     const previous=schedulingPolicySchema.parse((await database.automationSettings.findUniqueOrThrow({where:{id:"clinic"}})).policy);
@@ -435,13 +505,11 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
         const event=[...fixture.records.values()].find(e=>e.extendedProperties?.private?.draPatientKey===sessionKey)!;
         const original=structuredClone(event);
         nextDecision={...decision,action,eventId:"consulta_1",start:""};
-        const p=await commandFor(i?"Mesmo fora do prazo quero remarcar":"Quero cancelar",from);
-        assert.equal((await runtime.execute(p,"late")).outcome,"handoff");
-        const h=await runtime.finalize(p);
-        assert.ok("commandId" in h && h.operation==="handoff");
+        const h=await commandFor(i?"Mesmo fora do prazo quero remarcar":"Quero cancelar",from);
+        assert.equal(h.operation,"handoff");
         await runtime.execute(h,"transfer");
         await runtime.finalize(h);
-        const job=await database.automationMessage.findUniqueOrThrow({where:{id:p.runId}});
+        const job=await database.automationMessage.findUniqueOrThrow({where:{id:h.runId}});
         assert.match(JSON.stringify(job.result),/menos de 120h/);
         assert.equal(await database.whatsappHandoff.count({where:{phone:from}}),1);
         assert.deepEqual(fixture.records.get(event.id),original);
@@ -450,15 +518,24 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
       await database.automationSettings.update({where:{id:"clinic"},data:{policy:previous}});
     }
   });
+  // Proposta feita na conversa e aceita: o comando de gravação fica pronto para o filho do n8n.
+  const acceptedFor=async(from:string,choice:Partial<typeof decision>={})=>{
+    nextDecision={...decision,...choice};
+    const prep=await commandFor("Solicitação de Paciente fictício",from);
+    assert.equal(prep.operation,"direct");
+    await runtime.finalize(prep);
+    nextDecision=none;
+    return commandFor("Sim",from);
+  };
   await t.test("planejar não executa e o filho não pode trocar fase, comando ou remetente",async()=>{
-    nextDecision={...decision,action:"availability",date,start:""};
     const before=fixture.controls.inserted;
-    const p=await commandFor("Horários?");
-    assert.equal(p.phase,"read");
+    const p=await acceptedFor("5511987654590",{start:datePlus(date,1)+"T10:00"});
+    assert.equal(p.phase,"commit");
+    assert.equal(fixture.controls.inserted,before);
     assert.deepEqual(await runtime.plan(p.runId,"retry"),p);
     await assert.rejects(runtime.finalize(p));
-    await assert.rejects(runtime.execute({...p,operation:"book"},"child"));
-    await assert.rejects(runtime.execute({...p,phase:"commit"},"child"));
+    await assert.rejects(runtime.execute({...p,operation:"cancel"},"child"));
+    await assert.rejects(runtime.execute({...p,phase:"read"},"child"));
     await assert.rejects(runtime.execute({...p,commandId:randomUUID()},"child"));
     const request=(payload:object)=>app.inject({method:"POST",url:"/api/v1/automation/whatsapp/commands/"+p.commandId+"/execute",headers:{authorization:"Bearer "+token},payload});
     assert.equal((await request({...p,childId:"child",from:"5511987654591"})).statusCode,400);
@@ -472,17 +549,16 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     assert.equal((await runtime.finalize(p)).operation,"deliver");
     assert.equal((await runtime.finalize(p)).operation,"deliver");
     assert.equal(calls,n);
-    assert.equal(fixture.controls.inserted,before);
+    assert.equal(fixture.controls.inserted,before+1);
   });
   await t.test("cada Sim volta ao filho da proposta, com recuperação após timeout de escrita",async()=>{
     const from="5511987654592";
     const before=fixture.controls.inserted;
     let target="";
     for(const action of ["book","confirm","reschedule","cancel"]){
-      nextDecision={...decision,action,eventId:target?"consulta_1":"",start:date+(action==="reschedule"?"T17:00":"T16:00")};
-      const prep=await commandFor("Solicitação "+action,from);
-      assert.equal(prep.phase,"prepare");assert.equal(prep.operation,action);
-      assert.equal((await runtime.execute(prep,"prepare")).outcome,"success");
+      nextDecision={...decision,action,start:datePlus(date,1)+(action==="reschedule"?"T17:00":"T16:00")};
+      const prep=await commandFor("Solicitação "+action+" de Paciente fictício",from);
+      assert.equal(prep.phase,"direct");
       await runtime.finalize(prep);
       const n=calls;
       const commit=await commandFor("Sim",from);
@@ -502,8 +578,7 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     }
   });
   await t.test("troca de agenda e intervenção manual invalidam a fase pendente",async()=>{
-    nextDecision={...decision,action:"list"};
-    const p=await commandFor("Minhas consultas","5511987654593");
+    const p=await acceptedFor("5511987654593",{start:datePlus(date,1)+"T11:00"});
     await database.calendarConnection.update({where:{id:"clinic"},data:{generation:randomUUID()}});
     assert.equal((await runtime.execute(p,"child")).outcome,"stale");
     await runtime.finalize(p);
@@ -516,12 +591,14 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     await runtime.plan(echo.id!,"echo");
     await assert.rejects(runtime.execute(h,"too-late"));
     assert.equal((await database.whatsappHandoff.findFirstOrThrow({where:{phone:from}})).reason,"Intervenção manual pelo celular");
-    nextDecision={action:"none",date:"",start:"",eventId:"",name:""};
   });
   await t.test("erro de vínculo abre pausa apenas após o filho de encaminhamento",async()=>{
     const from="5511987654517";
-    nextDecision={...decision,action:"cancel",eventId:""};
-    const first=await commandFor("Cancelar",from);
+    const booked=await acceptedFor(from,{start:datePlus(date,1)+"T12:00"});
+    await runtime.execute(booked,"book");await runtime.finalize(booked);
+    const first=await acceptedFor(from,{action:"cancel" as "book"});
+    const own=[...fixture.records.values()].find(e=>e.extendedProperties?.private?.draPatientKey===whatsappOwner(settings.identitySecret,from))!;
+    fixture.records.delete(own.id);
     assert.equal((await runtime.execute(first,"unlinked")).outcome,"handoff");
     const second=await runtime.finalize(first);
     assert.ok("commandId" in second&&second.operation==="handoff");
@@ -532,9 +609,8 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     assert.equal(await database.whatsappHandoff.count({where:{phone:from}}),1);
   });
   await t.test("alterar regras ou ignorar entre fases impede a entrega e a execução",async()=>{
-    nextDecision={...decision,action:"availability",date};
     const from="5511987654518";
-    const waiting=await commandFor("Consulta",from);
+    const waiting=await acceptedFor(from,{start:datePlus(date,1)+"T13:00"});
     const old=await database.automationSettings.findUniqueOrThrow({where:{id:"clinic"}});
     const policy=old.policy as Record<string,unknown>;
     const update=async (numbers:string[])=>database.automationSettings.update({where:{id:"clinic"},data:{
@@ -546,33 +622,29 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     assert.equal(usedCalendars.length,before);
     assert.equal((await runtime.finalize(waiting)).operation,"ignore");
     await update([]);
+    await database.automationSession.deleteMany({where:{key:whatsappOwner(settings.identitySecret,from)}});
     const executed=await commandFor("Horários",from);
-    await runtime.execute(executed,"child");
     await update([]);
     assert.equal((await runtime.finalize(executed)).operation,"ignore");
   });
-  await t.test("leitura de horários preserva o número de chamadas do caminho direto",async()=>{
-    const from="5511987654519",owner=whatsappOwner(settings.identitySecret,"5511987654519");
+  await t.test("conversa sem assunto de agenda não consulta o Google e uma busca faz uma única leitura",async()=>{
+    const from="5511987654519";
+    const measure=async(text:string)=>{const n=calls,g=usedCalendars.length;const r=await runtime.process((await queue(text,randomUUID(),from)).id!);return {text:r.text,ai:calls-n,lists:usedCalendars.length-g};};
+    nextDecision=none;
+    assert.deepEqual(await measure("Oi"),{text:"Resposta fictícia",ai:1,lists:0});
     nextDecision={...decision,action:"availability",date};
-    const measure=async(run:()=>Promise<void>)=>{
-      const n=calls,g=usedCalendars.length,start=performance.now();
-      await run();
-      return {ai:calls-n,lists:usedCalendars.length-g,ms:Math.round(performance.now()-start)};
-    };
-    const direct=await measure(async()=>{
-      await scheduler.context(owner);
-      const parsed=JSON.parse(await provider.generate({calendarDecision:true}));
-      await scheduler.prepare(parsed,owner,"baseline");
-    });
-    const coordinated=await measure(async()=>{
-      const ref=await commandFor("Horários?",from);
-      await runtime.execute(ref,"availability");
-      await runtime.finalize(ref);
-    });
-    assert.equal(coordinated.ai,direct.ai);
-    assert.equal(coordinated.lists,direct.lists);
-    t.diagnostic(JSON.stringify({direct,coordinated}));
-    nextDecision={action:"none",date:"",start:"",eventId:"",name:""};
+    const found=await measure("Horários?");
+    assert.deepEqual([found.ai,found.lists],[1,1]);assert.match(found.text!,/"dias"/);
+    nextDecision=none;
+  });
+  await t.test("agenda fora do ar vira orientação à assistente, sem derrubar a conversa",async()=>{
+    await database.calendarConnection.update({where:{id:"clinic"},data:{needsReconnect:true}});
+    try{
+      nextDecision={...decision,action:"availability",date};
+      const r=await runtime.process((await queue("Tem horário?",randomUUID(),"5511987654519")).id!);
+      assert.match(r.text!,/agenda indisponivel/);assert.equal(r.handoff,undefined);
+      assert.doesNotMatch(r.text!,/painel|conectada/);
+    }finally{nextDecision=none;await database.calendarConnection.update({where:{id:"clinic"},data:{needsReconnect:false}});}
   });
   await t.test("retoma fila após interrupção longa e nunca repete envio incerto",async()=>{
     const from="5511987654477";
@@ -611,7 +683,7 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     assert.equal(pause.reason,"Falha no atendimento automático");
     assert.equal((await runtime.enqueue({from:pause.phone,messageId:"FICTITIOUS-IN",text:"Oi"})).accepted,false);
   });
-  if(process.env.TEST_WORKFLOW_E2E==="true")await t.test("sete filhos com API real, quatro confirmações e Google isolado",async()=>{
+  if(process.env.TEST_WORKFLOW_E2E==="true")await t.test("cinco filhos com API real, consultas na conversa, quatro confirmações e Google isolado",async()=>{
     const {runWorkflow}=await import(new URL("../../../scripts/test-complete-workflows.mjs",import.meta.url).href);
     const day=datePlus(date,2);
     const ops=["book","confirm","reschedule","cancel"] as const;
@@ -633,9 +705,9 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     const baseline=usedCalendars.length;
     const startTime=Date.now();
     let count=0;
-    const ai={model:"fake",async generate(input:{input:string}){
+    const ai={model:"fake",async generate(input:AiInput){
       count++;
-      return JSON.stringify({...decision,action:input.input.includes("Ver horários")?"availability":"list",date:day});
+      return agendaModel(input,{...decision,action:input.input.includes("Ver horários")?"availability":"list",date:day});
     }};
     const panel=createApp({logger:false,checkDatabase:async()=>{},authServices:{...services,aiProvider:ai}});
     try{
@@ -646,12 +718,12 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
       assert.equal(executed.filter((c:{body:{phase:string}})=>c.body.phase==="commit").length,4);
       const records=await database.automationCommand.findMany({where:{runId:{in:executed.map((c:{body:{runId:string}})=>c.body.runId)}}});
       assert.equal(new Set(records.map(c=>c.parentId)).size,1);
-      assert.equal(new Set(records.map(c=>c.childId)).size,7);
+      assert.equal(new Set(records.map(c=>c.childId)).size,5);
       assert.equal(fixture.controls.inserted,inserted+1);
       assert.equal(readAppointmentStatus(fixture.records.get(targets[0])!).appointmentStatus,"confirmed");
       assert.equal(readAppointmentStatus(fixture.records.get(targets[1])!).appointmentStatus,"waiting");
       assert.equal(fixture.records.get(targets[2])!.transparency,"transparent");
-      assert.equal(count,2);
+      assert.equal(count,3); // duas consultas e o pedido para falar com a doutora, que a IA interpreta
       t.diagnostic(JSON.stringify({children:records.length,classifications:count,eventLists:usedCalendars.length-baseline,elapsedMs:Date.now()-startTime}));
     }finally{await panel.close();}
   });
@@ -770,23 +842,19 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
         return sim.messages.at(-1).content;
       };
       failure = false;
-      const beforeCalls=calls;
-      assert.equal(await send(vague),clarification);
-      assert.equal(calls,beforeCalls);
-      await database.simulation.delete({where:{id:sim.id}});
-      sim=await post("",{mode:"openai",versionId:version.id});
-      nextDecision = { ...decision, action: "book", start: "" };
-      assert.ok((await send(openingRequest)).startsWith(openingReply));
-      await database.simulation.update({ where: { id: sim.id }, data: { updatedAt: new Date(Date.now() - 23 * 3600000) } });
       nextDecision = { ...decision, action: "availability", date, start: "" };
-      assert.match(await send("Quais horários?"), /^Horários disponíveis/);
+      assert.match(await send("Quais horários?"), /"dias"/);
+      assert.ok(inputs.at(-1)!.instructions.includes(greeting));
+      await database.simulation.update({ where: { id: sim.id }, data: { updatedAt: new Date(Date.now() - 23 * 3600000) } });
+      await send("E à tarde?");
+      assert.ok(!inputs.at(-1)!.instructions.includes(greeting), "a conversa continua dentro de 24 horas");
       await database.simulation.update({ where: { id: sim.id }, data: { updatedAt: new Date(Date.now() - 24 * 3600000) } });
-      nextDecision = { ...decision, start: "" };
-      assert.ok((await send(openingRequest)).startsWith(openingReply));
+      await send("Oi de novo");
+      assert.ok(inputs.at(-1)!.instructions.includes(greeting), "após 24 horas a conversa recomeça");
       assert.equal(sim.messages.length, 6);
       assert.ok(!JSON.stringify(sim).includes("startsWindow"));
       nextDecision = { ...decision };
-      const proposalText = await send("Marque às 9");
+      const proposalText = await send("Marque às 9 para Paciente fictício");
       assert.match(proposalText, /Você confirma/);
       assert.ok(!proposalText.includes(greeting));
       assert.deepEqual(sim.messages.at(-1).calendarConfirmation, { name: "Teste", timeZone: testCalendar.choice.timeZone });
@@ -803,23 +871,27 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
       const ownChat = sim;
       sim = await post("", { mode: "openai", versionId: version.id });
       nextDecision = { ...decision, action:"list", start:"" };
-      assert.match(await send("Quando é minha consulta?"),/Não encontrei/);
-      nextDecision = { ...decision, action:"reschedule", eventId:created.id, start:later };
-      assert.match(await send("Remarque às 11"),/vinculadas/);
+      assert.match(await send("Quando é minha consulta?"),/"consultas":\[\]/);
+      nextDecision = { ...decision, action:"reschedule", reference:created.id, start:later };
+      assert.match(await send("Remarque às 11"),/Consulta desconhecida/);
       assert.equal(testCalendar.records.get(created.id)!.etag,created.etag);
       await database.simulation.delete({where:{id:sim.id}});
       sim = ownChat;
-      nextDecision = { ...decision, action: "cancel", eventId: "foreign-event" };
-      assert.match(await send("Cancelar outra consulta"), /vinculadas/);
+      nextDecision = { ...decision, action: "cancel", reference: "foreign-event" };
+      assert.match(await send("Cancelar outra consulta"), /Consulta desconhecida/);
       nextDecision = { ...decision, action: "reschedule", eventId: "consulta_1", start: later };
       assert.match(await send("Remarque às 11"), /confirma/);
-      assert.match(await send("sim?"), /exatamente/);
+      assert.match(await send("sim?"), /Você confirma/, "resposta ambígua não grava");
+      assert.equal(testCalendar.records.get(created.id)!.etag,created.etag);
       assert.ok(sim.messages.at(-1).calendarConfirmation);
       assert.match(await send("pd sim"), /remarcada/);
       await database.aiRequestWindow.deleteMany({ where: { userId: owner.id } });
       nextDecision = { ...decision, action: "cancel", eventId: "consulta_1" };
       assert.match(await send("Cancelar"), /confirma/);
-      assert.match(await send("Não"), /Não fiz/);
+      nextDecision = none;
+      assert.equal(await send("Não"), "Resposta fictícia");
+      assert.match(inputs.at(-1)!.input,/a pessoa recusou/);
+      nextDecision = { ...decision, action: "cancel" };
       assert.match(await send("Cancelar"), /confirma/);
       assert.match(await send("Sim"), /cancelada/);
       assert.equal(readAppointmentStatus(testCalendar.records.get(created.id)!).appointmentStatus, "cancelled");
@@ -838,7 +910,7 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
       await database.calendarConnection.update({ where: { id: "clinic" }, data: { needsReconnect: true } });
       nextDecision = { ...decision, action: "availability" };
       const unavailable = await send("Quais horários tem?");
-      assert.match(unavailable, /Não consegui consultar/);
+      assert.match(unavailable, /agenda indisponivel/);
       assert.doesNotMatch(unavailable, /Integrações|painel|simulador/i);
       await database.simulation.delete({ where: { id: sim.id } });
     } finally { await server.close(); }

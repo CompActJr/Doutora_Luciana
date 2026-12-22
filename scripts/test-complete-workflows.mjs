@@ -80,9 +80,10 @@ try{
  if(outage)assert.equal(calls.filter(v=>v.body.panelFailure).length,2);
  assert.ok(calls.some(v=>v.path.endsWith("/messages")));assert.ok(calls.some(v=>v.path.endsWith("/claim")));assert.equal(calls.filter(v=>v.path.includes("/message/sendText/")).length,seven?8:all?7:result.alert?2:1);assert.ok(calls.some(v=>v.path.endsWith("/sent")&&v.body.messageId==="FICTITIOUS-OUT"));
  const executed=calls.filter(v=>v.path.endsWith("/execute"));
- assert.deepEqual(executed.map(v=>v.body.operation).sort(),all?[...ops].sort():[alert?"handoff":"availability"]);
+ assert.deepEqual(executed.map(v=>v.body.operation).sort(),seven?ops.slice(2).sort():all?[...ops].sort():[alert?"handoff":"availability"]);
  assert.equal(new Set(executed.map(v=>v.body.childId)).size,executed.length);
- assert.equal(calls.filter(v=>v.path.endsWith("/finalize")).length,executed.length);
+ // Consultas acontecem na conversa: o principal finaliza sem chamar filho.
+ assert.equal(calls.filter(v=>v.path.endsWith("/finalize")).length,seven?ops.length:executed.length);
  if(result.alert||seven)assert.ok(calls.some(v=>v.path.includes("/alerts/")&&v.path.endsWith("/sent")));
  console.log(JSON.stringify({passed:true,n8n:"real",api:panel?"real":"fixture",evolution:"fixture",externalActions:0}));
  return calls;

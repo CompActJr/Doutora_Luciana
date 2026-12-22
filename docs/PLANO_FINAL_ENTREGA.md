@@ -1,5 +1,19 @@
 # Plano final: o que falta fazer, testar e entregar
 
+## Assistente com ferramentas em 22/12/2026
+
+A IA conduz a conversa e usa a agenda por ferramentas, conforme [ASSISTENTE_FERRAMENTAS.md](ASSISTENTE_FERRAMENTAS.md). Ensaios de comportamento, invasão e linguagem com a IA real concluídos em 22/12/2026.
+
+Versão `assistente-20261222-193056` publicada em homologação nos acessos principal, Jonas e Dra. Luciana, com API `cf0cdeee1f58` e painel `4c4ae0fbd675`. Sem migration. Os seis serviços ficaram saudáveis. Gustavo e Letícia seguem desligados. Reversão pelas imagens `before-assistente-20261222-193056`, limpando antes `pending` de `automation_session`. Cópias dos três bancos em `~/*-before-assistente-20261222-193056.dump` na VM.
+
+No simulador com IA real, sem gravar consultas, conferidos no acesso principal o pedido do casal em duas cidades, os endereços, a recusa de cancelar a consulta de outra pessoa e a resposta de risco de vida. No do Jonas, os endereços. No da Dra. Luciana, só a saúde do serviço e o conteúdo gravado, sem login. Falta testar pelo WhatsApp com dois números, incluindo a chegada do aviso “Atenção urgente”. Jonas e Dra. Luciana não têm número de avisos cadastrado.
+
+A agenda fictícia usa as folgas padrão, que estão vazias. Por isso 25/12 e 01/01 apareceram como dias livres nos ensaios. Conferir as folgas da clínica antes de liberar.
+
+## Duração da primeira consulta em 22/12/2026
+
+API `primeira-221226-01` publicada nos três acessos ativos de HML. No simulador da conta principal, a resposta “Não” à pergunta sobre já ser paciente trouxe a duração configurada de 90 minutos antes das vagas em Pelotas. A resposta “Sim” no Cassino manteve as vagas de 60 minutos sem a explicação. Nenhuma reserva confirmada. O teste em Pelotas ofereceu 01/01/2027. Conferir a configuração de folgas da clínica.
+
 ## Frequência do Cassino em 22/12/2026
 
 A versão `ciclo-221226-01`, baseada em `minutos-20261222-165419`, substitui a regra semanal fixa descrita abaixo. API e painel saudáveis nos cinco acessos. Em Integrações → Agenda e horários, a frequência pode ser semanal ou quinzenal. A data de referência precisa coincidir com o dia escolhido. Sem `cassinoAnchor`, a regra segue semanal. Com referência, o ciclo usa intervalos de 14 dias, sem deslocamento por folgas. Antes de reverter a API, salvar a frequência semanal nas contas com referência para manter compatibilidade com a validação anterior.

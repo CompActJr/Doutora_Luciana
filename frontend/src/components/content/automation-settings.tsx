@@ -110,10 +110,16 @@ export function AutomationSettings({ onSaved }: { onSaved: () => void }) {
       <SwitchRow label="Permitir agendamento pela assistente" checked={value.schedulingEnabled} disabled={busy} onChange={schedulingEnabled => change({ schedulingEnabled })}
         description="Ela marca, remarca e cancela depois que o paciente confirma."
         hint="Também vale para o simulador, que altera a agenda de verdade após a confirmação. O paciente só altera consultas vinculadas ao WhatsApp dele; as demais são encaminhadas para você." />
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <Field label="Primeira consulta (minutos)" hint="Duração reservada pela assistente na primeira consulta. O padrão é 90 minutos (1h30).">
           {props => <Input {...props} type="number" min={15} max={240} disabled={busy} value={policy.firstVisitMinutes || ""} onChange={e => update({ firstVisitMinutes: Number(e.target.value) })} />}
         </Field>
+        {choices.map(({ key, label, options, format, hint }) => <Field key={key} label={label} hint={hint}>
+        {props => <NativeSelect {...props} disabled={busy} value={policy[key]} onChange={event => update({ [key]: Number(event.target.value) })}>
+          {[...new Set([...options, policy[key]])].sort((a, b) => a - b).map(option => <NativeSelectOption key={option} value={option}>{format(option)}</NativeSelectOption>)}
+        </NativeSelect>}
+      </Field>)}</div>
+      <div className="grid gap-4 sm:grid-cols-3">
         <Field label="Dia da semana no Cassino" hint="Nas datas de atendimento no Cassino, o dia inteiro fica reservado para essa cidade. Nos demais dias a assistente agenda em Pelotas.">
           {props => <NativeSelect {...props} disabled={busy} value={policy.cassinoDay} onChange={e => update({ cassinoDay: Number(e.target.value), cassinoAnchor: policy.cassinoAnchor === undefined ? undefined : "" })}>
             {week.map(day => <option key={day} value={day}>{days[day]}</option>)}
@@ -130,11 +136,6 @@ export function AutomationSettings({ onSaved }: { onSaved: () => void }) {
         </Field>}
       </div>
       <p className="text-sm text-ink-soft">Cassino em {days[policy.cassinoDay].toLowerCase()}, {policy.cassinoAnchor === undefined ? "toda semana" : "em semanas alternadas"}. {!policy.workingDays.includes(policy.cassinoDay) && "Esse dia está sem expediente. "}{alertPhone ? "Ao confirmar pelo WhatsApp, a assistente avisa seu número pessoal." : "Configure seu número em Avisos para você para receber confirmações do Cassino pelo WhatsApp."}</p>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{choices.map(({ key, label, options, format, hint }) => <Field key={key} label={label} hint={hint}>
-        {props => <NativeSelect {...props} disabled={busy} value={policy[key]} onChange={event => update({ [key]: Number(event.target.value) })}>
-          {[...new Set([...options, policy[key]])].sort((a, b) => a - b).map(option => <NativeSelectOption key={option} value={option}>{format(option)}</NativeSelectOption>)}
-        </NativeSelect>}
-      </Field>)}</div>
       <div>
         <div className="mb-2 flex items-center gap-1"><h3 className="text-sm font-bold">Horários de atendimento</h3><InfoHint label="Sobre: Horários de atendimento">Ligue os dias em que atende e informe os períodos. Para deixar o almoço livre, use dois períodos no mesmo dia.</InfoHint></div>
         <ul className="divide-y divide-line rounded-field border border-line-strong">{week.map(day => {

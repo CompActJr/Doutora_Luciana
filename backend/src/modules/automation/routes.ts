@@ -10,7 +10,7 @@ import { snapshotFromJson } from "../content/versions.js";
 import { inService, respond } from "../ai/engine.js";
 import { createAiProvider } from "../ai/provider.js";
 import { AccessError } from "../users/service.js";
-import { alreadyForwarded, isPaused, openHandoff, phoneKey, touchPaused } from "../handoffs/service.js";
+import { alertDoctor, alreadyForwarded, isPaused, openHandoff, phoneKey, touchPaused } from "../handoffs/service.js";
 import { contentId } from "../content/validation.js";
 import { createAutomationRuntime, registerRuntimeRoutes } from "./runtime.js";
 
@@ -109,7 +109,7 @@ export async function registerAutomationRoutes(app: FastifyInstance, services: A
     try {
       const answer = await respond(snapshot, messages, "openai", provider, (await database.automationSettings.findUnique({where:{id:"clinic"}}))?.policy);
       if(await optedOut(database,key)||await suspended(database))return {action:"ignore"};
-      if (answer.handoff) {
+      if (answer.handoff && !answer.handoff.silent) {
         const opened = await openHandoff(database, { from: input.from, name: input.name, reason: answer.handoff.reason, text:input.text }, env.APP_ORIGIN);
         if (opened?.repeated) return {action:"reply",text:alreadyForwarded,versionId:release.version.id};
         if (!opened) return { action: "ignore" };
@@ -118,8 +118,9 @@ export async function registerAutomationRoutes(app: FastifyInstance, services: A
       }
       // Outra mensagem pode ter passado a conversa enquanto a IA escrevia esta.
       if (await isPaused(database, input.from)) return { action: "ignore" };
+      const alert = answer.handoff && await alertDoctor(database, input);
       request.log.info({ event: "automation.whatsapp.reply", versionId: release.version.id, requestId: request.id }, "Resposta WhatsApp de teste");
-      return { action: "reply", text: answer.content, versionId: release.version.id };
+      return { action: "reply", text: answer.content, versionId: release.version.id, ...(alert ? { alert } : {}) };
     } catch (error) {
       if (error instanceof AccessError) return reply.code(error.statusCode).send({ message: error.message });
       throw error;

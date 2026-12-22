@@ -1,4 +1,4 @@
-import { protectedReply } from "../ai/privacy.js";
+import { redact } from "../ai/privacy.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { SimulationMessage } from "@dra/contracts";
@@ -41,7 +41,7 @@ export async function registerAdjustmentRoutes(app: FastifyInstance, { database,
     await quota(user.id);
     const baseText = "answer" in source ? source.answer : source.boundaries;
     const question = messages[input.messageIndex - 1]?.content ?? "";
-    const context = { question: protectedReply(question) ? "[mensagem omitida]" : question, answer: selected.content, fingerprint: conversation.fingerprint, versionId: conversation.versionId };
+    const context = { question: redact(question), answer: selected.content, fingerprint: conversation.fingerprint, versionId: conversation.versionId };
     const adjustment = await database.simulationAdjustment.create({ data: { requestId: input.requestId, userId: user.id, simulationId: id, messageIndex: input.messageIndex, target: input.target, responseId: input.responseId, baseRevision: source.revision, baseText, instruction: input.instruction, context } }).catch(() => { throw new AccessError(409, "Pedido já recebido. Atualize os ajustes da conversa."); });
     try {
       const raw = await provider.generate({ adjustment: true,

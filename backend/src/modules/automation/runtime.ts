@@ -1,21 +1,23 @@
 import { deliveryOutcome, lockSafety, monitor, observeVolume, optedOut, recordStop, repeatClaim, stopRequest, suspended } from "./safety.js";
 import type { AutomationPlan } from "@dra/contracts";
-import { commandSchema, coordinator, executionId, failureText, ignore, ref, savePlan, selection, type Result } from "./commands.js";
+import { commandSchema, coordinator, executionId, failureText, ignore, ref, savePlan, selection, type Result, type Resume } from "./commands.js";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Prisma } from "../../generated/prisma/client.js";
 import type { AuthServices } from "../auth/routes.js";
 import { createAiProvider } from "../ai/provider.js";
-import { bookingUrl, withoutBookingLinks } from "../ai/booking-links.js";
-import { proposalReply, clarifyText, declineText, expiredText } from "./proposal-reply.js";
-import { classifyCalendar } from "./classifier.js";
-import { guardMessage, asksHandoffStatus, handoffReason, handoffText, respond } from "../ai/engine.js";
+import { redact } from "../ai/privacy.js";
+import { withoutBookingLinks } from "../ai/booking-links.js";
+import { proposalReply, clarifyText } from "./proposal-reply.js";
+import { continueAfter, converse } from "./conversation.js";
+import type { PreviousProposal } from "./agenda-tools.js";
+import { urgentReason } from "../ai/engine.js";
 import { snapshotFromJson } from "../content/versions.js";
 import { profileName, alreadyForwarded, openHandoff, pauseForDoctor, pauseMatches, phoneKey, touchPaused } from "../handoffs/service.js";
 import { createGoogleCalendarProvider } from "../calendar/google.js";
 import { emptyPolicy, schedulingPolicySchema, testNumbers } from "./policy.js";
-import { consultationQuestion, alternateBooking, repeatedConfirmation, calendarGreeting, informationOnly, pendingSchema, type CalendarDecision, createScheduling, digest, patientKey, whatsappOwner } from "./scheduling.js";
+import { pendingSchema, createScheduling, digest, patientKey, whatsappOwner } from "./scheduling.js";
 import { isAllowedNumber, mediaReplies } from "./routes.js";
 import { parseContent } from "../content/validation.js";
 import { AccessError } from "../users/service.js";
@@ -119,82 +121,47 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
       const messages=batch.map(v=>limited?v.payload as unknown as Incoming:incomingSchema.parse(v.payload));
       const input=messages.at(-1)!;
       const text=messages.map(v=>v.text).filter(Boolean).join("\n").slice(0,4000);
+      const remembered=redact(text);
       const session=await tx.automationSession.findUnique({where:{key:job.sessionKey}});
       const valid=session&&session.expiresAt>new Date();
       const history=z.array(z.object({role:z.enum(["user","assistant"]),content:z.string()})).parse(valid?session.history:[]);
       let pending=valid&&session.pending?pendingSchema.parse(session.pending):null;
       let confirmed=false;
-      let greeting="";
-      let decision:CalendarDecision|undefined,reason:string|undefined;
+      let more:boolean|undefined;
+      let reason:string|undefined;
       let result:Result={action:"reply"};
-      let calendar=await selection(tx);
+      const calendar=await selection(tx);
       const paused=await touchPaused(tx,input.from,env.APP_ORIGIN,batch.at(-1)!.createdAt);
-      const guard=guardMessage(text);
-      const repeated=!pending && repeatedConfirmation(text,history.at(-1)?.content);
-      const duplicate=history.at(-2)?.content===text && history.at(-1)?.content===alreadyForwarded;
+      const duplicate=history.at(-2)?.content===remembered && history.at(-1)?.content===alreadyForwarded;
       if(paused)result={action:"ignore",...paused};
       else if(limited || duplicate)result={action:"ignore"};
-      else if(guard){pending=null;result.text=guard;}
-      else if(repeated)result.text=repeated;
       else if(panelFailure||messages.some(m=>m.panelFailure)){
         reason="Falha no atendimento automático";
         result.text=failureText;
       }else if(input.media)result={action:"reply",text:mediaReplies[input.media],versionId:null};
       else {
-        const release=await database.contentRelease.findUnique({where:{id:"clinic"},include:{version:true}});
         let stage="config";
         try {
-          if(!provider||!release)throw new Error("not ready");
-          const snapshot=withoutBookingLinks(snapshotFromJson(release.version.snapshot));
-          if(!snapshot.assistant)throw new Error("assistant missing");
-          result.versionId=release.version.id;
-          reason=handoffReason(text,snapshot.assistant.handoffTriggers)??undefined;
-          const question=consultationQuestion(text);
-          if(reason)result.text=handoffText(snapshot.assistant,history,text);
-          else if(question){
-            pending=null;
-            greeting=calendarGreeting(snapshot.assistant.introduction,history);
-            result.text=question;
-          }
-          else if(asksHandoffStatus(text) && await tx.whatsappHandoff.findUnique({where:{phoneKey:phoneKey(input.from),phone:input.from,resumeAt:{gt:new Date()},alertRequestedAt:{not:null}}})) {
-            pending=null;result.text=alreadyForwarded;
-          }
+          const {provider,snapshot,versionId}=await assistant();
+          result.versionId=versionId;
+          stage="confirmation";
+          const zone=await tx.calendarConnection.findUnique({where:{id:"clinic"},select:{timeZone:true}});
+          // Uma urgência nunca é resposta a uma proposta de agenda.
+          const accepted=pending && !urgentReason(text) ? await proposalReply(provider,pending,text,zone?.timeZone||undefined) : undefined;
+          const intent=accepted?.intent;
+          if(intent==="accept"){confirmed=true;more=accepted?.more;}
+          else if(intent==="unavailable") result.text=clarifyText(pending!.action);
           else {
-            const intent=pending ? await proposalReply(provider,pending,text) : "other";
-            if(intent==="accept") confirmed=true;
-            else if(intent==="decline" || intent==="expired"){
-              pending=null;
-              result.text=intent==="expired"?expiredText:declineText;
-            } else if(intent==="unclear" && pending) result.text=clarifyText(pending.action);
-            else {
-              const previous=pending;
-              pending=null;
-              if(s.schedulingEnabled && !informationOnly(text)){
-                const current=await scheduling.context(job.sessionKey,text).catch(()=>null);
-                const context=current ? {today:current.today,timeZone:current.timeZone,appointments:current.appointments,policy:s.policy} : {today:"",timeZone:"",appointments:[]};
-                if(current)calendar=current.calendar;
-                stage="classification";
-                const selected=alternateBooking(text,previous,context.timeZone) ?? await classifyCalendar(provider,snapshot,[...history,{role:"user",content:text}],context);
-                if(selected.action!=="none"){
-                  stage="calendar";
-                  if(!current)throw new Error("Calendar unavailable");
-                  selected.visibleVersions=current.visibleVersions;
-                  selected.verifiedIds=current.verifiedIds;
-                  if(selected.eventId && !context.appointments.some(item=>item.id===selected.eventId)) selected.verifiedIds=[];
-                  decision=selected;
-                  greeting=calendarGreeting(snapshot.assistant.introduction,history);
-                }
-              }
-              if(!decision){
-                stage="reply";
-                const answer=await respond(snapshot,[...history,{role:"user",content:text}],"openai",provider,s.policy);
-                reason=answer.handoff?.reason;
-                if (bookingUrl.test(answer.content) && !reason) {
-                  greeting=calendarGreeting(snapshot.assistant.introduction,history);
-                  result.text="Para qual data você gostaria de consultar horários?";
-                } else result.text=answer.content;
-              }
-            }
+            // Qualquer outra resposta encerra a proposta. A assistente entende o que mudou e prepara outra, se for o caso.
+            const previous:PreviousProposal|undefined=pending && intent ? {pending,answer:intent} : undefined;
+            pending=null;
+            stage="reply";
+            const reply=await converse({provider,snapshot,messages:[...history,{role:"user",content:text}],policy:s.policy,forwarded:await forwarded(input.from),
+              agenda:s.schedulingEnabled ? {scheduling,owner:job.sessionKey,operationId:id,timeZone:zone?.timeZone||undefined,previous} : undefined,
+              onError:error=>log?.warn({stage:"calendar",status:error instanceof AccessError ? error.statusCode : undefined},"Agenda indisponível para a assistente")});
+            reason=reply.answer.handoff?.reason;
+            result.text=reply.answer.content;
+            pending=reply.pending??null;
           }
         }catch(error){
           log?.warn({stage,status:error instanceof AccessError ? error.statusCode : undefined,
@@ -204,12 +171,30 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
       }
       const latest=await config();
       if(!latest||latest.revision!==s.revision||!allowed(latest,input.from)||await unavailable(job.sessionKey))return ignore(id);
-      return savePlan(tx,id,parentId,{from:input.from,name:input.name,text:guard?"[mensagem omitida]":text,batch:batch.map(m=>m.id),
-        revision:s.revision,calendar,history,pending,confirmed,decision,greeting,reason,result},job.expiresAt);
+      return savePlan(tx,id,parentId,{from:input.from,name:input.name,text:remembered,batch:batch.map(m=>m.id),
+        revision:s.revision,calendar,history,pending,confirmed,more,reason,result},job.expiresAt);
     },{maxWait:10000,timeout:180000});
   }
+  async function assistant(){
+    const release=await database.contentRelease.findUnique({where:{id:"clinic"},include:{version:true}});
+    if(!provider||!release)throw new Error("not ready");
+    const snapshot=withoutBookingLinks(snapshotFromJson(release.version.snapshot));
+    if(!snapshot.assistant)throw new Error("assistant missing");
+    return {provider,snapshot,versionId:release.version.id};
+  }
+  const forwarded=async(from:string)=>!!await database.whatsappHandoff.findUnique({where:{phoneKey:phoneKey(from),phone:from,resumeAt:{gt:new Date()},alertRequestedAt:{not:null}},select:{id:true}});
+  /** A gravação já foi feita. Sem nada pendente, devolve só o resultado, sem chamar a IA. */
+  const resume:Resume=async({ctx,runId,sessionKey,done})=>{
+    if(!done.more&&!done.pending.followUp)return {text:done.text,pending:null};
+    try{
+      const [{provider,snapshot},settings,zone]=await Promise.all([assistant(),config(),database.calendarConnection.findUnique({where:{id:"clinic"},select:{timeZone:true}})]);
+      const reply=await continueAfter({provider,snapshot,messages:[...ctx.history,{role:"user",content:ctx.text}],policy:settings?.policy,forwarded:await forwarded(ctx.from),
+        agenda:{scheduling,owner:sessionKey,operationId:runId,timeZone:zone?.timeZone||undefined}},done);
+      return {text:reply.answer.content,pending:reply.pending??null,reason:reply.answer.handoff?.reason};
+    }catch{return {text:done.text,pending:null};}
+  };
   async function cleanup(){await database.whatsappHandoff.deleteMany({where:{resumeAt:{lte:new Date()}}});const [messages,sessions]=await database.$transaction([database.automationMessage.deleteMany({where:{expiresAt:{lt:new Date()}}}),database.automationSession.deleteMany({where:{expiresAt:{lt:new Date()}}})]);return {messages:messages.count,sessions:sessions.count};}
-  return {enqueue,plan,cleanup,config,allowed,pendingEcho,...coordinator(database,scheduling,env.APP_ORIGIN,allowed,unavailable)};
+  return {enqueue,plan,cleanup,config,allowed,pendingEcho,...coordinator(database,scheduling,env.APP_ORIGIN,allowed,unavailable,resume)};
 }
 
 export async function registerRuntimeRoutes(app:FastifyInstance,services:AuthServices) {

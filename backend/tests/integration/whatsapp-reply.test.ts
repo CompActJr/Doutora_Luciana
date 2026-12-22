@@ -10,6 +10,7 @@ import { isAllowedNumber, mediaReplies } from "../../src/modules/automation/rout
 import { fingerprint } from "../../src/modules/content/versions.js";
 import { AccessError } from "../../src/modules/users/service.js";
 import { createDatabase } from "../../src/plugins/database.js";
+import { asksForDoctor } from "../fixtures/agenda-model.js";
 import { aiReply } from "../fixtures/ai-reply.js";
 import { createTestOwner } from "../fixtures/owner.js";
 
@@ -34,7 +35,7 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
   let failure: Error | undefined;
   let next = aiReply("Resposta fictícia para WhatsApp.");
   let during: (() => Promise<unknown>) | undefined;
-  const provider = { model: "whatsapp-fixture", async generate(input: AiInput) { calls.push(input); if (failure) throw failure; const raw = next; await during?.(); return raw; } };
+  const provider = { model: "whatsapp-fixture", async generate(input: AiInput) { calls.push(input); if (failure) throw failure; const raw = asksForDoctor(input) ? aiReply("", "") : next; await during?.(); return raw; } };
   const services = { database, env, auth: createAuth(database, env), resetEmailEnabled: false, aiProvider: provider };
   const app = createApp({ logger: false, checkDatabase: async () => {}, authServices: services });
   const closed = createApp({ logger: false, checkDatabase: async () => {}, authServices: { ...services, env: { ...env, WHATSAPP_TEST_ALLOWED_NUMBERS: undefined } } });
@@ -107,10 +108,10 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
     assert.ok(call.input.includes("Olá!"), "histórico enviado pelo n8n chega à IA");
   });
 
-  await t.test("encaminhamento humano não chama a IA; falha da IA vira 503 sem detalhes", async () => {
+  await t.test("pedido por uma pessoa encaminha; falha da IA vira 503 sem detalhes", async () => {
     const handoff = await send({ ...message, text: "Quero falar com um humano" });
-    assert.deepEqual(handoff.json(), { action: "reply", text: "Fale com a doutora", versionId: handoff.json().versionId, handoff: true }, "sem número cadastrado não há aviso por WhatsApp");
-    assert.equal(calls.length, 1);
+    assert.deepEqual(handoff.json(), { action: "reply", text: "Olá\n\nFale com a doutora", versionId: handoff.json().versionId, handoff: true }, "sem número cadastrado não há aviso por WhatsApp");
+    assert.equal(calls.length, 2);
     await database.whatsappHandoff.deleteMany();
     failure = new AccessError(503, "Não foi possível obter uma resposta da IA.");
     const failed = await send(message);
@@ -136,18 +137,18 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
     assert.equal((await app.inject({method:"PUT",url:"/api/v1/handoffs/resume",headers:{origin},payload:{minutes:5}})).statusCode,401);
     const trigger="Quer marcar consulta e já informou nome, motivo e melhor período";
     for(let i=0;i<3;i++){
-      next=aiReply("Descartar",trigger);
+      next=aiReply("",trigger);
       const booking=(await send({...message,messageId:"booking-"+i,text:"Sou Ana fictícia, quero marcar uma limpeza à tarde."})).json();
       assert.ok(booking.handoff&&booking.alert); assert.match(booking.alert.text,/Assunto: Agendamento/); assert.doesNotMatch(booking.alert.text,/limpeza/i);
-      assert.equal(booking.text,"Fale com a doutora");
+      assert.equal(booking.text,"Olá\n\nFale com a doutora");
       assert.ok(calls.at(-1)?.instructions.includes(trigger));
       assert.equal((await database.whatsappHandoff.findFirstOrThrow()).reason,trigger);
       await database.whatsappHandoff.deleteMany();
     }
-    next = aiReply("texto da IA descartado", "humano");
+    next = aiReply("", "humano");
     const before = calls.length;
     const passed = (await send({ ...message, name: "Ana\n\u202Efictícia", text: "Quero reclamar" })).json();
-    assert.equal(passed.text, "Fale com a doutora"); assert.equal(passed.handoff, true);
+    assert.equal(passed.text, "Olá\n\nFale com a doutora"); assert.equal(passed.handoff, true);
     assert.equal(passed.alert.number, "5521912345678");
     assert.match(passed.alert.text, /Ana fictícia \(final 4321\)/);
     assert.ok(!passed.alert.text.includes(allowed) && !passed.alert.text.includes("Humano"), "aviso sem número completo nem motivo");

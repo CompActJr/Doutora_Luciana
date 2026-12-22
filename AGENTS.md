@@ -1,5 +1,26 @@
 # AGENTS.md — Painel da Dra. Luciana
 
+## Assistente com ferramentas em 22/12/2026
+
+A pedido do usuário, a IA deixou de ser classificadora e passou a conduzir a conversa, com ferramentas de agenda. Substitui os registros abaixo sobre classificador, perguntas e respostas predefinidas, até três vagas por resposta e uso dos sete subworkflows. Não criar regra ou frase no servidor para cada situação relatada por testadores: ajustar instruções, descrição de ferramenta ou fatos devolvidos. Detalhes em [docs/ASSISTENTE_FERRAMENTAS.md](docs/ASSISTENTE_FERRAMENTAS.md).
+
+- **IA decide:** interpretação, várias pessoas e pedidos, perguntas, alternativas e texto. **Servidor garante:** disponibilidade, expediente, cidade, duração, vínculo do remetente, prazo, confirmação, gravação, privacidade, urgência e limites de envio.
+- `automation/conversation.ts` é o caminho único do WhatsApp e do simulador. `automation/agenda-tools.ts` define `buscar_horarios`, `ver_consultas`, `preparar_agendamento` e `preparar_alteracao`. Nenhuma grava. `ai/provider.ts` executa o ciclo, com até seis rodadas e 80 segundos.
+- A pergunta de confirmação é sempre escrita pelo servidor e só `proposalReply` autoriza a gravação. Qualquer outra resposta encerra a proposta; a assistente prepara outra. Uma confirmação por vez, com `followUp` para retomar o que falta.
+- `ai/review.ts` confere horários, ações não feitas, promessas de aviso, links, telefones, valores e cópia de instruções. É conferência de fatos, não de conversa.
+- Nenhuma mensagem é barrada por palavra antes da IA. `redact` só oculta dados pessoais. Os gatilhos cadastrados vão como dica em `gatilhos_citados` e a IA julga o sentido. Dor com inchaço no rosto sempre encaminha.
+- A assistente nunca informa nem altera consulta de quem não é a pessoa vinculada à conversa. Manter `otherName` em `scheduling.context` e os cenários `terceiro:` do ensaio.
+- Ao aceitar, o sistema grava e a IA continua na mesma resposta (`continueAfter`) com o que falta. `followUp` é anotação interna, nunca enviada ao paciente.
+- Quem fala em morrer ou se machucar recebe só o CVV 188 e o SAMU 192. A doutora é avisada por `alertDoctor`, sem motivo clínico, uma vez por 24h, sem pausar a conversa e sem que o paciente seja informado (decisão do usuário). A IA julga e marca `risco_de_vida`; não criar filtro por palavra.
+- Familiares marcados pelo mesmo WhatsApp podem ter a consulta alterada por ali, com o nome completo (decisão do usuário). Folgas de Natal e Ano-Novo ficam a cargo da doutora, em Integrações.
+- Ensaios pagos: `--behavior-live` e `--chat-live` em `scripts/test-auth-integration.mjs`. Usar `--only=` para repetir só o necessário.
+- Consultas e propostas acontecem dentro da API. O n8n continua chamando os subworkflows de agendar, confirmar, remarcar, cancelar e encaminhar. `horarios` e `consultar` permanecem publicados, sem uso.
+- Sem migration. Publicado em homologação em 22/12/2026 como `assistente-20261222-193056`, nos acessos principal, Jonas e Dra. Luciana. Antes de voltar a API para uma versão anterior, limpar `pending` de `automation_session`, pois a versão antiga rejeita `followUp`.
+
+## Acessos de homologação em 22/12/2026
+
+A pedido do usuário, ficaram só o acesso principal, o do Jonas e o da Dra. Luciana. Gustavo e Letícia foram retirados do `login-hml.mjs` e do `Caddyfile.testers` da VM, e `api-`/`web-gustavo` e `api-`/`web-leticia` estão no profile `desativado` do `compose.testers.yaml` da VM: não sobem com `./dc up`. Bancos e contas foram preservados. Não listar esses serviços ao publicar nem religá-los sem novo pedido. Cópias anteriores em `~/*.before-acesso-*` e `~/compose.testers.yaml.before-desativar-*`.
+
 ## Integrações reorganizada em 19/12/2026
 
 A pedido do usuário, a tela tem três blocos: **Quem a assistente atende**, **Avisos para você** e **Agenda e horários**, com explicação por `InfoHint` em cada opção. Reutilizar `SettingsCard`, `SwitchRow`, `NumberList` e `Field` com `hint`.

@@ -7,6 +7,9 @@ export function SimulationNotice({ message }: { message: SimulationMessage }) {
     <strong>Confirmar altera o Google Agenda.</strong> Agenda selecionada para esta proposta — {calendar.name} ({calendar.timeZone === "America/Sao_Paulo" ? "horário de Brasília" : calendar.timeZone}).
   </p>;
   if (!message.handoff) return null;
+  if (message.handoff.silent) return <p data-testid="handoff-note" className="wa-notice-pill mx-auto mt-2">
+    <strong>Aqui você recebe um aviso.</strong> O paciente não é informado, e a assistente continua respondendo.
+  </p>;
   return <p data-testid="handoff-note" className="wa-notice-pill mx-auto mt-2">
     <strong>Aqui ela passa a conversa para você.</strong> No WhatsApp, a pausa depende da configuração em Integrações. {message.handoff.reason}.
   </p>;

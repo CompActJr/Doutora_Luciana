@@ -10,45 +10,34 @@ import { lockCalendar, syncCalendarZone } from "../calendar/zone-sync.js";
 import { CalendarAuthError, publicAppointment, type GoogleCalendarProvider, type GoogleEvent } from "../calendar/google.js";
 import { appointmentState, appointmentStateKey, appointmentStatusPatch, readAppointmentStatus } from "../calendar/appointment-status.js";
 import { localToInstant } from "../calendar/time.js";
-import { busy, datePlus, localDate, schedulingPolicySchema, siteOn, slotsForDay } from "./policy.js";
+import { busy, datePlus, holiday, localDate, schedulingPolicySchema, siteOn, slotsForDay, type SchedulingPolicy } from "./policy.js";
 
 type Database = ReturnType<typeof createDatabase>;
-export const calendarDecisionSchema = z.strictObject({
-  action: z.enum(["none", "availability", "list", "book", "reschedule", "cancel", "confirm"]),
-  site: z.enum(["pelotas","cassino"]).nullish(), firstVisit: z.boolean().nullish(),
-  week: z.enum(["current","next"]).nullable().optional(),
-  period: z.enum(["morning","afternoon","evening"]).nullable().transform(v=>v??undefined).optional(),
-  date: z.string(), start: z.string(), eventId: z.string(), name: z.string().max(80),
-});
-export type CalendarDecision = z.infer<typeof calendarDecisionSchema> & {
-  invalidReference?: boolean; privateQuery?: boolean; verifiedIds?: string[]; visibleVersions?: { id:string; etag:string }[]; until?: string; shown?: string[];
+export type Site = "pelotas" | "cassino";
+/** Pedido de alteração já interpretado pela IA. Tudo aqui é conferido de novo antes de virar proposta. */
+export type BookingRequest = {
+  action: "book" | "reschedule" | "cancel" | "confirm"; site?: Site | null; firstVisit?: boolean | null;
+  start: string; eventId: string; name: string; followUp?: string;
+  verifiedIds?: string[]; visibleVersions?: { id: string; etag: string }[];
+};
+export type AvailabilityRequest = {
+  site?: Site | null; firstVisit?: boolean | null; from?: string; until?: string; period?: "morning" | "afternoon" | "evening" | null;
+  /** Consulta que será remarcada: mantém cidade e duração e não ocupa o próprio horário. */
+  eventId?: string; verifiedIds?: string[]; visibleVersions?: { id: string; etag: string }[];
 };
 export const pendingSchema = z.strictObject({
   action: z.enum(["book", "reschedule", "cancel", "confirm"]), eventId: z.string(), etag: z.string(),
   start: z.string(), name: z.string(), operationId: z.string(),
   site: z.enum(["pelotas","cassino"]).optional(), durationMinutes: z.number().positive().optional(), firstVisit:z.boolean().optional(),
   revision: z.number(), generation: z.string(), calendarId: z.string(), policyRevision: z.number(), expiresAt: z.number(), proof: z.string().optional(),
+  // Anotação da assistente sobre o que falta depois desta gravação. Só a IA lê; não altera a operação.
+  followUp: z.string().max(300).optional(),
 });
 export type PendingBooking = z.infer<typeof pendingSchema>;
 export const patientKey = (secret: string, key: string) => createHmac("sha256", secret).update(key).digest("hex");
 // A chave antiga descartava o nono dígito. Não adivinhar a titularidade desses eventos.
 export const whatsappOwner = (secret: string, from: string) => patientKey(secret, "whatsapp:exact:" + from);
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-// Pedido sem operação nem detalhe específico. Não consultar a agenda para desambiguar.
-export function consultationQuestion(text:string) {
-  const value=text.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase()
-    .replace(/[,!?.]+/g," ").replace(/\s+/g," ").trim();
-  if (/^(?:(?:oi|ola|bom dia|boa tarde|boa noite) )?(?:(?:ja )?sou paciente (?:e )?)?(?:(?:eu )?(?:quero|queria|gostaria de) (?:saber(?: mais)?|informacoes)|tenho (?:uma )?duvida) (?:sobre|a respeito de) (?:(?:a|uma|minha|a minha) )?consulta$/.test(value))
-    return "Você quer conferir o horário de uma consulta marcada, agendar uma nova ou saber como funciona a consulta?";
-}
-
-export function informationOnly(text: string) {
-  const value = text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-  if (/\b(nao quero|nao e para|estou pensando em|se eu)\s+(cancelar|remarcar|reagendar|agendar|confirmar|desmarcar)\b/.test(value)) return true;
-  return /\b(quanto tempo|quanto custa|qual o valor|como funciona|politica de|com que antecedencia|quantas horas|ate quando)\b/.test(value)
-    || (/\b(prazo|antecedencia|multa|taxa)\b/.test(value) && (value.includes("?") || /\b(qual|quais|quanto|tem|existe|saber)\b/.test(value)));
-}
-
 export class NoticeExpired extends AccessError {
   constructor(hours: number) {
     super(409, 'Faltam menos de ' + hours + 'h para a consulta. Não alterei seu horário. Vou encaminhar seu pedido à Dra. Luciana.');
@@ -61,20 +50,6 @@ export function affirmative(text:string,action?:PendingBooking["action"]){
   if (["confirmar","pode confirmar"].includes(answer)) return action !== "cancel" && action !== "reschedule";
   return action!==undefined&&answer===({book:"pode agendar",confirm:"pode confirmar",cancel:"pode cancelar",reschedule:"pode remarcar"})[action];
 }
-// Uma condição nunca autoriza escrita. A nova proposta passa por todas as verificações.
-export function alternateBooking(text:string, pending:PendingBooking|null, zone:string):CalendarDecision|undefined {
-  if (!pending || pending.action!=="book" || pending.expiresAt<=Date.now() || !zone) return;
-  const match=/^(?:s+|s+i+u*m+)[, ]+mas (?:s[oó] se for )?(?:[aà]s )?([01]?\d|2[0-3])(?:h|:([0-5]\d))[.!]?$/i.exec(text.trim());
-  if (!match) return;
-  const date=localDate(new Date(pending.start),zone);
-  return {action:"book",date,start:date+"T"+match[1].padStart(2,"0")+":"+(match[2]??"00"),eventId:"",name:pending.name,site:pending.site,firstVisit:pending.firstVisit};
-}
-
-export function repeatedConfirmation(text:string, last?:string) {
-  if (affirmative(text) && last && /(?:Consulta (?:agendada|remarcada) para|Sua consulta foi cancelada|Sua presença foi confirmada|Essa solicitação já foi concluída)/.test(last))
-    return "Essa solicitação já foi concluída. Posso ajudar com mais alguma coisa?";
-}
-
 export const negative = (text: string) => /^(n+|n+[aã]+o+|desisto|deixa pra l[aá]|n[aã]o confirmar)[.!\s]*$/i.test(text.trim());
 
 export const conversationWindowMs = 24 * 60 * 60 * 1000;
@@ -86,33 +61,10 @@ export function calendarGreeting(introduction: string | undefined, history: read
   return (intro || "Olá!") + "\n\n";
 }
 
-const minutes = (time: string) => Number(time.slice(0,2))*60 + Number(time.slice(3));
-const clock = (time: string) => time.slice(0,2)+"h"+(time.endsWith(":00") ? "" : time.slice(3));
-const dayLabel = (date:string, today:string) => date===today ? "hoje" : date===datePlus(today,1) ? "amanhã" : "no dia "+date.slice(5).split("-").reverse().join("/");
-
-export function timeReply(date:string, today:string, time:string, policy:z.infer<typeof schedulingPolicySchema>, free:string[]) {
-  const day = dayLabel(date,today);
-  const weekday = new Date(date+"T12:00Z").getUTCDay();
-  const shifts = policy.intervals.filter(i=>i.day===weekday).sort((a,b)=>a.start.localeCompare(b.start));
-  if (date<today || date>datePlus(today,policy.horizonDays)) return "Essa data está fora do período de agendamento. Quer consultar os próximos horários?";
-  if (!policy.workingDays.includes(weekday) || policy.daysOff.includes(date) || !shifts.length)
-    return `Não temos atendimento ${day}. Quer que eu procure o próximo dia disponível?`;
-  if (free.includes(time)) return `Tenho esse horário livre ${day}, às ${clock(time)}. Quer agendar?`;
-  const start = minutes(time);
-  const duration = policy.durationMinutes===60 ? "uma hora" : policy.durationMinutes+" minutos";
-  const shift = shifts.find(i=>i.start<=time && time<i.end);
-  const closing = shifts[shifts.length-1].end;
-  let reason = `Às ${clock(time)} não tenho disponibilidade ${day}.`;
-  if (time<shifts[0].start) reason = `Às ${clock(time)} não consigo, pois ${day} começamos às ${clock(shifts[0].start)}.`;
-  else if (start+policy.durationMinutes>minutes(closing))
-    reason = `Às ${clock(time)} não consigo, pois a consulta dura ${duration} e ${day} encerramos às ${clock(closing)}. 😊`;
-  else if (!shift) reason = `Às ${clock(time)} estamos em intervalo ${day}.`;
-  else if (start+policy.durationMinutes>minutes(shift.end))
-    reason = `Às ${clock(time)} não consigo, pois a consulta dura ${duration} e o intervalo começa às ${clock(shift.end)}.`;
-  const distance = (slot:string) => Math.abs(minutes(slot)-start);
-  const nearest = free.slice().sort((a,b)=>distance(a)-distance(b))[0];
-  return reason + (nearest ? `\n\nConsigo te atender às ${clock(nearest)}. Esse horário funciona para você?` : " Quer que eu procure outro dia?");
-}
+const weekdayName = (date: string) => ["domingo","segunda-feira","terça-feira","quarta-feira","quinta-feira","sexta-feira","sábado"][new Date(date+"T12:00Z").getUTCDay()];
+const siteName = (site: Site) => site === "cassino" ? "Cassino" : "Pelotas";
+const validStart = (value: string) => z.iso.date().safeParse(value.slice(0,10)).success && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+const MAX_DAYS = 6;
 
 export function createScheduling(database: Database, env: Environment, google?: GoogleCalendarProvider, channel: "whatsapp" | "simulador" = "whatsapp") {
   const simulation = channel === "simulador";
@@ -149,22 +101,35 @@ export function createScheduling(database: Database, env: Environment, google?: 
     const { policy } = await settings();
     const now = new Date();
     const events = await google.events(token, c.calendarId, now.toISOString(), localToInstant(`${datePlus(localDate(now,c.timeZone),policy.horizonDays+1)}T00:00`,c.timeZone).toISOString());
-    return { c, events: events.filter(e => !!e.start.dateTime && !!e.end.dateTime && Date.parse(e.start.dateTime)>Date.now() && owned(e,owner) && e.status !== "cancelled" && readAppointmentStatus(e).appointmentStatus !== "cancelled") };
+    const mine = events.filter(e => !!e.start.dateTime && !!e.end.dateTime && Date.parse(e.start.dateTime)>Date.now() && owned(e,owner) && e.status !== "cancelled");
+    const cancelled = (e: GoogleEvent) => readAppointmentStatus(e).appointmentStatus === "cancelled";
+    return { c, events: mine.filter(e => !cancelled(e)), cancelled: mine.filter(cancelled) };
   }
-  async function context(owner: string, requestText = "") {
-    const {c, events} = await list(owner).catch(error => {
+  /** Só o primeiro nome, para ninguém confirmar a alteração da consulta errada. */
+  const firstName = (event?: GoogleEvent) => event?.summary?.match(/^Consulta - ([\p{L}\p{M}'’-]+)/u)?.[1] ?? "";
+  async function context(owner: string, person: { name?: string | null; said?: string } = {}) {
+    const {c, events, cancelled} = await list(owner).catch(error => {
       if (!(error instanceof AccessError) || error.statusCode !== 503) throw error;
       return list(owner); // Uma nova tentativa de leitura, nunca de escrita.
     });
-    const calendar = { calendarId: c.calendarId, generation: c.generation, revision: c.revision, needsReconnect: c.needsReconnect };
     // Um telefone pode ser usado por uma família. Nunca sugerir nomes ou horários
-    // para desambiguar pacientes. O nome só restringe o vínculo já comprovado.
+    // para desambiguar pacientes. O nome só restringe o vínculo já comprovado e
+    // precisa ter sido escrito pelo paciente, não apenas informado pela IA.
     const normalize = (s:string) => s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().replace(/[^\p{L}]+/gu," ").trim();
     const names = events.map(e=>normalize(e.summary?.match(/^Consulta - (.+)$/)?.[1] ?? ""));
     const shared = events.length>1 && (new Set(names).size>1 || names.includes(""));
-    const mentioned = [...new Set(names.filter(name => name.includes(" ") && (" "+normalize(requestText)+" ").includes(" "+name+" ")))];
-    const visible = shared ? events.filter((_,index)=>mentioned.length===1 && names[index]===mentioned[0]) : events;
-    return { calendar, visibleVersions:visible.map(({id,etag})=>({id,etag})), ...(shared ? {verifiedIds:visible.map(e=>e.id)} : {}), today: localDate(new Date(), c.timeZone), timeZone: c.timeZone, appointments: visible.map(e => ({ id:e.id, start:e.start.dateTime, status:readAppointmentStatus(e).appointmentStatus })) };
+    const within = (text:string | null | undefined, name:string) => (" "+normalize(text ?? "")+" ").includes(" "+name+" ");
+    const mentioned = [...new Set(names.filter(name => name.includes(" ") && within(person.name,name) && within(person.said,name)))];
+    // Um vínculo único também não serve para outra pessoa: “cancela a da minha amiga” não alcança a consulta de quem escreve.
+    const asked = normalize(person.name ?? "").split(" ").filter(word=>word.length>2);
+    const sameName = (name:string) => { const saved=name.split(" ").filter(word=>word.length>2); return !name || asked.every(word=>saved.includes(word)) || saved.every(word=>asked.includes(word)); };
+    const otherName = !shared && events.length>0 && asked.length>0 && !names.some(sameName);
+    const visible = shared ? events.filter((_,index)=>mentioned.length===1 && names[index]===mentioned[0]) : otherName ? [] : events;
+    // Quem cancelou e se arrependeu não precisa repetir cidade e horário. Só quando não há dúvida de quem era.
+    const undone = !events.length && new Set(cancelled.map(e=>e.summary)).size===1 && (!asked.length || sameName(normalize(cancelled[0].summary?.replace(/^Consulta - /,"") ?? "")));
+    return { cancelled: undone ? cancelled.map(e=>({ patient:firstName(e), start:e.start.dateTime!, site:e.extendedProperties?.private?.draSite })) : [], visibleVersions:visible.map(({id,etag})=>({id,etag})), needsName: shared && !visible.length, otherName,
+      ...(shared ? {verifiedIds:visible.map(e=>e.id)} : {}), today: localDate(new Date(), c.timeZone), timeZone: c.timeZone,
+      appointments: visible.map(e => ({ id:e.id, patient:firstName(e), start:e.start.dateTime!, site:e.extendedProperties?.private?.draSite, status:readAppointmentStatus(e).appointmentStatus })) };
   }
   // Se a titular trocar o dia do Cassino, não misturar cidades em datas já ocupadas.
   function compatible(day:string, zone:string, events:GoogleEvent[], site:string|undefined, except?:string) {
@@ -174,122 +139,111 @@ export function createScheduling(database: Database, env: Environment, google?: 
         e.start.dateTime && localDate(new Date(e.start.dateTime),zone)===day && busy(e);
     });
   }
-  async function prepare(d: CalendarDecision, owner: string, operationId: string, originalDuration?:number): Promise<{ text: string; pending?: PendingBooking; outcome?:"empty"|"missing" }> {
-    const {s,policy:rules} = await settings();
-    const policy = {...rules, durationMinutes:originalDuration ?? (d.firstVisit ? rules.firstVisitMinutes : rules.durationMinutes)};
-    const {c,token,google} = await connected();
-    if (d.invalidReference) return {outcome:"missing",text:"Só posso alterar consultas vinculadas a esta conversa. A doutora pode conferir essa consulta."};
-    if (d.privateQuery) return {text:"Para proteger a privacidade dos pacientes, só posso consultar seus próprios agendamentos. Quer saber os horários livres?"};
-    if (d.verifiedIds && !["book","availability"].includes(d.action) &&
-        (!d.verifiedIds.length || (d.eventId && !d.verifiedIds.includes(d.eventId)))) {
-      return {outcome:"missing",text:"Para proteger sua privacidade, informe o nome completo usado no agendamento e o que deseja fazer com a consulta."};
-    }
-    const verified = (event:GoogleEvent) => (!d.verifiedIds || d.verifiedIds.includes(event.id)) &&
-      (!d.visibleVersions || d.visibleVersions.some(v=>v.id===event.id && v.etag===event.etag));
-    if (d.action === "list") {
-      const events = (await list(owner)).events.filter(verified);
-      return {outcome:events.length?undefined:"empty",text: events.length ? events.map(e => `Consulta em ${label(e.start.dateTime!,c.timeZone)}.`).join("\n") : "Não encontrei uma consulta vinculada a esta conversa. Se você marcou por outro canal, a doutora pode conferir."};
-    }
-    let site = d.site ?? undefined;
-    const cassinoDays = ["aos domingos","às segundas-feiras","às terças-feiras","às quartas-feiras","às quintas-feiras","às sextas-feiras","aos sábados"];
-    const notice = () => site==="cassino" ? "No Cassino, a Dra. Luciana atende somente " + cassinoDays[policy.cassinoDay] + ". " : "";
-    const wrongDay = () => ({ outcome:"empty" as const, text: site === "cassino"
-      ? notice()+"Não há atendimento nessa data. Posso procurar a próxima vaga?"
-      : "Nesse dia o atendimento é só no Cassino. Quer que eu procure outra data em Pelotas?" });
-    if (d.action === "availability" || d.action === "book") {
-      if (!site) return {outcome:"missing",text:"Em qual cidade você quer agendar, Cassino ou Pelotas?"};
-      if (d.firstVisit == null && !originalDuration) return {outcome:"missing",text:notice()+"Você já é paciente da Dra. Luciana?"};
-    }
-    if (d.action === "availability") {
-      const today = localDate(new Date(), c.timeZone);
-      const horizon = datePlus(today, policy.horizonDays);
-      const exact = !d.until && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(d.start) &&
-        (!d.date || d.date===d.start.slice(0,10));
-      const first = exact ? d.start.slice(0,10) : d.date || today;
-      const last = exact ? first : d.until || d.date || horizon;
-      if (!z.iso.date().safeParse(first).success || !z.iso.date().safeParse(last).success || first > last)
-        return { outcome:"missing", text:"Pode me confirmar o dia e o mês que prefere?" };
-      if (first > horizon || last < today) return { outcome:"empty", text:"Essa data está fora do período de agendamento. Quer consultar os próximos horários?" };
-      const end = last > horizon ? horizon : last;
-      const events = await google.events(token,c.calendarId,localToInstant(first+"T00:00",c.timeZone).toISOString(),localToInstant(datePlus(end,1)+"T00:00",c.timeZone).toISOString());
-      let repeated = false;
-      for (let day = first; day <= end; day = datePlus(day,1)) {
-        if (siteOn(day,policy)!==site) { if(first===end) return wrongDay(); continue; }
-        if (!compatible(day,c.timeZone,events,site)) continue;
-        const free = slotsForDay(day,c.timeZone,policy,events).map(v=>label(v,c.timeZone));
-        if (exact) {
-          const time = d.start.slice(-5);
-          const times = free.map(v=>v.slice(-5));
-          return {text:notice()+timeReply(day,today,time,policy,times), outcome:times.includes(time) ? undefined : "empty"};
-        }
-        const slots = free.filter(v => {
-          const hour = Number(v.slice(-5,-3));
-          return !d.period || (d.period==="morning" ? hour<12 : d.period==="afternoon" ? hour>=12 && hour<18 : hour>=18);
-        });
-        const fresh = slots.filter(v => !d.shown?.includes(v));
-        if (fresh.length===1 && site==="cassino") {
-          const [date,time]=fresh[0].split(", ");
-          return {text:notice()+"Tenho uma vaga em "+date+" às "+clock(time)+". Esse horário funciona para você?"};
-        }
-        if (fresh.length) return { text: notice()+"Horários disponíveis:\n"+fresh.slice(0,3).join("\n")+(fresh.length===1?"\nEsse horário funciona para você?":"\nQual você prefere?") };
-        if (slots.length) repeated = true;
+  type Scope = { verifiedIds?: string[]; visibleVersions?: { id: string; etag: string }[] };
+  const verified = (d: Scope, event: GoogleEvent) => (!d.verifiedIds || d.verifiedIds.includes(event.id)) &&
+    (!d.visibleVersions || d.visibleVersions.some(v=>v.id===event.id && v.etag===event.etag));
+  async function linked(d: Scope & { eventId: string }, owner: string, connection: Awaited<ReturnType<typeof connected>>) {
+    const source = await connection.google.event(connection.token,connection.c.calendarId,d.eventId);
+    if (!verified(d,source) || !owned(source,owner) || !publicAppointment(source).editable || source.status === "cancelled" || ["cancelled","no_show"].includes(readAppointmentStatus(source).appointmentStatus??"") || Date.parse(source.start.dateTime!) <= Date.now())
+      throw new AccessError(409,"Não foi possível alterar esta consulta automaticamente. A doutora precisa conferir.");
+    return source;
+  }
+  const savedSite = (event?: GoogleEvent) => { const site = event?.extendedProperties?.private?.draSite; return site==="cassino" || site==="pelotas" ? site : undefined; };
+  const savedMinutes = (event: GoogleEvent) => {
+    const minutes = (Date.parse(event.end.dateTime!)-Date.parse(event.start.dateTime!))/60000;
+    if (!(minutes>0)) throw new AccessError(409,"A doutora precisa conferir a duração da consulta.");
+    return minutes;
+  };
+  /** Situação de um dia, em fatos. Quem escreve para o paciente é a assistente. */
+  function dayFacts(day: string, zone: string, policy: SchedulingPolicy, events: GoogleEvent[], site: Site, except?: string) {
+    const weekday = new Date(day+"T12:00Z").getUTCDay();
+    const base: { data: string; dia_semana: string; feriado?: string; horarios: string[]; expediente?: string[]; motivo?: string } = { data: day, dia_semana: weekdayName(day), ...(holiday(day) ? { feriado: holiday(day) } : {}), horarios: [] };
+    const shifts = policy.intervals.filter(i=>i.day===weekday).sort((a,b)=>a.start.localeCompare(b.start)).map(i=>i.start+" às "+i.end);
+    if (!policy.workingDays.includes(weekday) || policy.daysOff.includes(day) || !shifts.length) return { ...base, motivo: "Não há atendimento nesse dia." };
+    const other = siteOn(day,policy);
+    if (other !== site || !compatible(day,zone,events,site,except)) return { ...base, motivo: `Não há atendimento em ${siteName(site)} nesse dia.${other !== site ? ` Nessa data o atendimento é em ${siteName(other)}.` : ""}` };
+    const horarios = slotsForDay(day,zone,policy,events,new Date(),except).map(v=>label(v,zone).slice(-5));
+    return { ...base, expediente: shifts, horarios, ...(horarios.length ? {} : { motivo: "Sem horário livre nesse dia." }) };
+  }
+  async function availability(d: AvailabilityRequest, owner: string) {
+    const { policy: rules } = await settings();
+    const connection = await connected();
+    const { c, token, google } = connection;
+    const source = d.eventId ? await linked({ ...d, eventId: d.eventId },owner,connection) : undefined;
+    const site = savedSite(source) ?? d.site;
+    if (!site) return { falta: "cidade" };
+    if (!source && d.firstVisit == null) return { falta: "primeira_consulta" };
+    const policy = { ...rules, durationMinutes: source ? savedMinutes(source) : d.firstVisit ? rules.firstVisitMinutes : rules.durationMinutes };
+    const today = localDate(new Date(),c.timeZone), horizon = datePlus(today,policy.horizonDays);
+    const from = d.from || today, until = d.until || d.from || horizon;
+    if (!z.iso.date().safeParse(from).success || !z.iso.date().safeParse(until).success || from > until) return { erro: "Período inválido. Use datas reais no formato AAAA-MM-DD, da menor para a maior." };
+    const facts = { cidade: siteName(site), duracao_minutos: policy.durationMinutes, agenda_aberta_ate: horizon };
+    const events = await google.events(token,c.calendarId,localToInstant(today+"T00:00",c.timeZone).toISOString(),localToInstant(datePlus(horizon,1)+"T00:00",c.timeZone).toISOString());
+    const inPeriod = (time: string) => { const hour = Number(time.slice(0,2)); return !d.period || (d.period==="morning" ? hour<12 : d.period==="afternoon" ? hour>=12 && hour<18 : hour>=18); };
+    const day = (date: string) => dayFacts(date,c.timeZone,policy,events,site,source?.id);
+    const search = (first: string, last: string, filter: (time: string) => boolean) => {
+      const days = [];
+      for (let date = first < today ? today : first; date <= last && date <= horizon; date = datePlus(date,1)) {
+        const { motivo: _reason, ...item } = day(date);
+        const horarios = item.horarios.filter(filter);
+        if (horarios.length) days.push({ ...item, horarios });
+        if (days.length > MAX_DAYS) break;
       }
-      const when = first===end ? dayLabel(first,today) : "nesse período";
-      const turn = d.period ? {morning:" de manhã",afternoon:" à tarde",evening:" à noite"}[d.period] : "";
-      return { outcome:"empty", text: notice()+`Não tenho ${repeated ? "outros " : ""}horários livres ${when}${turn}. Quer que eu procure em outro período?` };
-    }
-    if (!["book","reschedule","cancel","confirm"].includes(d.action)) return {text:"Qual operação deseja realizar?"};
+      return { dias: days.slice(0,MAX_DAYS), ...(days.length > MAX_DAYS ? { ha_mais_dias: true } : {}) };
+    };
+    const found = search(from,until,inPeriod);
+    if (found.dias.length) return { ...facts, ...found };
+    // Nada no que foi pedido: já devolve o porquê e as alternativas mais próximas.
+    const reasons = [];
+    for (let date = from; date <= until && reasons.length < 7; date = datePlus(date,1))
+      reasons.push(date < today || date > horizon ? { data: date, dia_semana: weekdayName(date), motivo: "Data fora do período aberto da agenda." } : day(date));
+    const later = until < today || from > horizon ? today : datePlus(until,1);
+    const next = search(later,horizon,inPeriod);
+    return { ...facts, dias: [], periodo_pedido: reasons, proximas_opcoes: (next.dias.length ? next : search(later,horizon,()=>true)).dias.slice(0,3) };
+  }
+  async function prepare(d: BookingRequest, owner: string, operationId: string): Promise<{ text: string; pending: PendingBooking; problem?: undefined } | { problem: Record<string, unknown>; text?: undefined; pending?: undefined }> {
+    const { s, policy: rules } = await settings();
+    const policy = { ...rules, durationMinutes: d.firstVisit ? rules.firstVisitMinutes : rules.durationMinutes };
+    const connection = await connected();
+    const { c, token, google } = connection;
+    const moves = d.action === "book" || d.action === "reschedule";
+    let site = d.site ?? undefined;
     let source: GoogleEvent | undefined;
     if (d.action !== "book") {
-      if (!d.eventId) {
-        const events=(await list(owner)).events.filter(verified);
-        if(!events.length)throw new AccessError(409,"A doutora precisa conferir esta consulta, pois ela não está vinculada a esta conversa.");
-        return {text:`Qual consulta deseja alterar?\n${events.map(e=>label(e.start.dateTime!,c.timeZone)).join("\n")}`};
+      source = await linked(d,owner,connection);
+      if (d.action !== "confirm" && Date.parse(source.start.dateTime!) - Date.now() < policy.cancellationNoticeHours*3600000) throw new NoticeExpired(policy.cancellationNoticeHours);
+      if (d.action === "reschedule") {
+        const previous = savedSite(source);
+        if (previous && site && site !== previous) return { problem: { recusado: "Mudar a cidade de uma consulta marcada depende da doutora." } };
+        site = previous ?? site;
+        policy.durationMinutes = savedMinutes(source);
       }
-      source = await google.event(token,c.calendarId,d.eventId);
-      if (!verified(source) || !owned(source,owner) || !publicAppointment(source).editable || source.status === "cancelled" || ["cancelled","no_show"].includes(readAppointmentStatus(source).appointmentStatus??"") || Date.parse(source.start.dateTime!) <= Date.now()) throw new AccessError(409,"Não foi possível alterar esta consulta automaticamente. A doutora precisa conferir.");
-      if (["cancel","reschedule"].includes(d.action) && Date.parse(source.start.dateTime!) - Date.now() < policy.cancellationNoticeHours*3600000) throw new NoticeExpired(policy.cancellationNoticeHours);
     }
-    if (source && d.action==="reschedule") {
-      const previous = source.extendedProperties?.private?.draSite;
-      if (previous==="cassino" || previous==="pelotas") {
-        if (site && site!==previous) return {outcome:"missing",text:"Para mudar a cidade da consulta, a doutora precisa conferir a alteração."};
-        site=previous;
-      }
-      if (!site) return {outcome:"missing",text:"Em qual cidade será a consulta que deseja remarcar, Pelotas ou Cassino?"};
-      policy.durationMinutes=(Date.parse(source.end.dateTime!)-Date.parse(source.start.dateTime!))/60000;
-      if (!(policy.durationMinutes>0)) throw new AccessError(409,"A doutora precisa conferir a duração da consulta.");
-    }
-    if(["book","reschedule"].includes(d.action)&&!d.start){
-      return prepare({...d,site,action:"availability"},owner,operationId,policy.durationMinutes);
-    }
-    if (["book","reschedule"].includes(d.action) &&
-        (!z.iso.date().safeParse(d.start.slice(0,10)).success || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(d.start)))
-      return {outcome:"missing",text:"Pode confirmar o dia e o horário que prefere?"};
-    const start = ["book","reschedule"].includes(d.action) ? localToInstant(d.start,c.timeZone).toISOString() : source!.start.dateTime!;
-    if (["book","reschedule"].includes(d.action)) {
-
-      const date = localDate(new Date(start),c.timeZone);
-      if (siteOn(date,policy)!==site) return wrongDay();
+    if (moves && !site) return { problem: { falta: "cidade" } };
+    if (d.action === "book" && d.firstVisit == null) return { problem: { falta: "primeira_consulta" } };
+    if (moves && !validStart(d.start)) return { problem: { falta: "inicio", erro: "Use uma data real e o horário no formato AAAA-MM-DDTHH:mm." } };
+    const start = moves ? localToInstant(d.start,c.timeZone).toISOString() : source!.start.dateTime!;
+    if (moves) {
+      const date = d.start.slice(0,10), today = localDate(new Date(),c.timeZone);
+      if (date < today || date > datePlus(today,policy.horizonDays)) return { problem: { recusado: "Data fora do período aberto da agenda.", agenda_aberta_ate: datePlus(today,policy.horizonDays) } };
       const events = await google.events(token,c.calendarId,localToInstant(`${date}T00:00`,c.timeZone).toISOString(),localToInstant(`${datePlus(date,1)}T00:00`,c.timeZone).toISOString());
-      if (!compatible(date,c.timeZone,events,site,source?.id)) return {outcome:"empty",text:"Essa data não está disponível para essa cidade. Quer procurar outro dia?"};
-      const now = new Date();
-      const free = slotsForDay(date,c.timeZone,policy,events,now,source?.id);
-      if (!free.includes(start)) {
-        const times = free.filter(v=>!source || Date.parse(v)!==Date.parse(source.start.dateTime!)).map(v=>label(v,c.timeZone).slice(-5));
-        throw new AccessError(409,notice()+timeReply(date,localDate(now,c.timeZone),d.start.slice(-5),policy,times));
-      }
-      if (d.action === "book" && bookingUrl.test(d.name)) return {text:"Informe apenas o nome para a consulta."};
-      if (d.action === "book" && d.name.trim().length < 2) return {text:notice()+"Qual é o seu nome para marcar a consulta?"};
+      const day = dayFacts(date,c.timeZone,policy,events,site!,source?.id);
+      if (!day.horarios.includes(d.start.slice(-5))) return { problem: { recusado: "Esse horário não está livre.", duracao_minutos: policy.durationMinutes, dia: day } };
+      if (source && Date.parse(start) === Date.parse(source.start.dateTime!)) return { problem: { recusado: "A consulta já está marcada para esse horário." } };
+      if (d.action === "book" && (d.name.trim().length < 2 || bookingUrl.test(d.name))) return { problem: { falta: "nome" } };
     }
-    const action = d.action as PendingBooking["action"];
-    const pending: PendingBooking = {action,...(action==="book" || action==="reschedule" ? {site,durationMinutes:policy.durationMinutes,firstVisit:d.firstVisit??undefined} : {}),eventId:source?.id??"",etag:source?.etag??"",start,name:d.name.trim(),operationId,revision:c.revision,generation:c.generation,calendarId:c.calendarId,policyRevision:s.revision,expiresAt:Date.now()+10*60000};
+    const pending: PendingBooking = {action:d.action,...(moves ? {site,durationMinutes:policy.durationMinutes,firstVisit:d.firstVisit??undefined} : {}),eventId:source?.id??"",etag:source?.etag??"",start,name:source ? firstName(source) : d.name.trim(),operationId,revision:c.revision,generation:c.generation,calendarId:c.calendarId,policyRevision:s.revision,expiresAt:Date.now()+10*60000,...(d.followUp ? {followUp:d.followUp} : {})};
     pending.proof = proposalProof(s.identitySecret,owner,pending);
-    const place = site==="cassino" ? "no Cassino" : "em Pelotas";
-    if (action === "cancel") return {text: "Você confirma que deseja cancelar a consulta de " + label(start,c.timeZone) + "?", pending};
-    if (action === "reschedule") return {text: "Você confirma que deseja remarcar a consulta de " + label(source!.start.dateTime!,c.timeZone) + " para " + label(start,c.timeZone) + " " + place + "?", pending};
-    const verb = {book:"agendar uma consulta",confirm:"confirmar sua presença"}[action];
-    return {text:(action==="book"?notice():"")+`Você confirma que deseja ${verb} para ${label(start,c.timeZone)}${action === "book" ? `, com duração de ${policy.durationMinutes} minutos, ${place}, em nome de ${pending.name}` : ""}?`,pending};
+    // A pergunta de confirmação é sempre do sistema: o paciente aceita exatamente o que será gravado.
+    const when = label(start,c.timeZone), place = site==="cassino" ? "no Cassino" : "em Pelotas";
+    const whose = firstName(source) ? " de " + firstName(source) : "";
+    const text = {
+      book: `Você confirma que deseja agendar uma consulta para ${when}, com duração de ${policy.durationMinutes} minutos, ${place}, em nome de ${pending.name}?`,
+      reschedule: `Você confirma que deseja remarcar a consulta${whose} de ${source ? label(source.start.dateTime!,c.timeZone) : ""} para ${when} ${place}?`,
+      cancel: `Você confirma que deseja cancelar a consulta${whose} de ${when}?`,
+      confirm: `Você confirma que deseja confirmar a presença${whose} na consulta de ${when}?`,
+    }[d.action];
+    return { text, pending };
   }
   async function commit(raw: unknown, owner: string, beforeWrite?: (tx: Prisma.TransactionClient) => Promise<void>) {
     const p = pendingSchema.parse(raw);
@@ -340,8 +294,8 @@ export function createScheduling(database: Database, env: Environment, google?: 
         const saved=await google.event(token,c.calendarId,id).catch(()=>null);
         if(!saved||!owned(saved,owner)||saved.extendedProperties?.private?.draLastOperation!==op)throw error;
       }
-      return {book:`Consulta agendada para ${label(p.start,c.timeZone)}.`,reschedule:`Consulta remarcada para ${label(p.start,c.timeZone)}.`,cancel: "Sua consulta foi cancelada.",confirm:"Sua presença foi confirmada."}[p.action];
+      return {book:`Consulta agendada para ${label(p.start,c.timeZone)}.`,reschedule:`Consulta remarcada para ${label(p.start,c.timeZone)}.`,cancel: p.name ? `A consulta de ${p.name} foi cancelada.` : "Sua consulta foi cancelada.",confirm:"Sua presença foi confirmada."}[p.action];
     },{maxWait:10000,timeout:90000});
   }
-  return {context,prepare,commit};
+  return {context,availability,prepare,commit};
 }

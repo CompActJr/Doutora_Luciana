@@ -34,7 +34,8 @@ export async function registerAssistantRoutes(app: FastifyInstance, { database, 
     await currentUser(request);
     const settings = parseContent(previewSchema, request.body);
     const rules = await database.assistantBehaviorRule.findMany({ where: { isActive: true }, select: { text: true }, orderBy: { id: "asc" } });
-    return { instructions: buildInstructions(settings, rules, false, (await database.automationSettings.findUnique({where:{id:"clinic"}}))?.policy) };
+    const automation = await database.automationSettings.findUnique({ where: { id: "clinic" } });
+    return { instructions: buildInstructions(settings, rules, false, automation?.policy, automation?.schedulingEnabled) };
   });
   app.put("/api/v1/assistant-settings", async (request) => {
     const actor = await currentUser(request);

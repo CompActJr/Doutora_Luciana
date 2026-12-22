@@ -94,7 +94,7 @@ export async function registerSimulationRoutes(app: FastifyInstance, { database,
     }
     const token = randomUUID();
     // Reservar o processamento ou falhar não renova a janela da última resposta.
-    const claim = await database.simulation.updateMany({ where: { id, userId: user.id, revision: input.revision, OR: [{ processingToken: null }, { processingUntil: { lt: new Date() } }] }, data: { processingToken: token, processingUntil: new Date(Date.now() + 90_000), updatedAt: conversation.updatedAt } });
+    const claim = await database.simulation.updateMany({ where: { id, userId: user.id, revision: input.revision, OR: [{ processingToken: null }, { processingUntil: { lt: new Date() } }] }, data: { processingToken: token, processingUntil: new Date(Date.now() + 180_000), updatedAt: conversation.updatedAt } });
     if (!claim.count) throw new AccessError(409, "Conversa atualizada ou processando uma resposta. Reabra antes de continuar.");
     try {
       const inactive = Date.now() - conversation.updatedAt.getTime() >= conversationWindowMs;

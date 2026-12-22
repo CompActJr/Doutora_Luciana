@@ -1,9 +1,11 @@
 import type { ContentSnapshot, SimulationMessage } from "@dra/contracts";
-import { protectedReply, safeConversation } from "./privacy.js";
+import { safeConversation } from "./privacy.js";
 import { calendarGreeting } from "../automation/scheduling.js";
 import { z } from "zod";
 import { AccessError } from "../users/service.js";
-import type { AiProvider } from "./provider.js";
+import type { AiProvider, AiTool } from "./provider.js";
+import { crisisProblem, crisisReply, reviewReply } from "./review.js";
+import { urgentNotice } from "../handoffs/service.js";
 import { buildInstructions, DEFAULT_HANDOFF_MESSAGE, usageLabels } from "./instructions.js";
 
 const normalize = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -73,9 +75,9 @@ export function selectContent(snapshot: ContentSnapshot, messages: SimulationMes
 }
 
 // A busca compara palavras, não significado ("Abre sábado?" não acha "Horário").
-// Enquanto a lista for pequena, a IA recebe tudo o que está em uso, com os mais
-// parecidos primeiro; acima disso, só os mais parecidos.
-const FULL_LIST_LIMIT = 12_000;
+// A IA recebe tudo o que está em uso, com os mais parecidos primeiro. Só uma base
+// muito maior que a atual (cerca de 13 mil caracteres) volta a ser filtrada.
+const FULL_LIST_LIMIT = 60_000;
 export function contentForAi(snapshot: ContentSnapshot, messages: SimulationMessage[], selected = selectContent(snapshot, messages)) {
   const all = itemsInService(snapshot);
   if (all.reduce((sum, item) => sum + item.title.length + item.text.length + item.questions.join("").length + item.variations.join("").length, 0) > FULL_LIST_LIMIT) return selected;
@@ -94,40 +96,34 @@ function complainsAboutService(text: string) {
     || /\b(?:nao gostei|quero reclamar|tenho uma reclamacao) (?:do|sobre o) atendimento\b/.test(text)
     || /\b(?:estou|to|fiquei) (?:muito )?insatisfeit[oa] com o atendimento\b|\bfui (?:muito )?mal atendid[oa]\b/.test(text);
 }
-export function guardMessage(text:string) {
-  // Conservar a prioridade dos sinais de urgência, mesmo em mensagens com links.
-  if (reportsPainAndSwelling(words(text).join(" "))) return;
-  return protectedReply(text);
-}
 
-export function handoffText(settings: { introduction: string; handoffMessage: string }, history: readonly {role:string}[], text:string) {
-  const intro = reportsPainAndSwelling(words(text).join(" ")) ? calendarGreeting(settings.introduction,history) : "";
+/** No primeiro contato, o encaminhamento também se apresenta. */
+function handoffText(settings: { introduction: string; handoffMessage: string }, history: readonly {role:string}[]) {
+  const intro = calendarGreeting(settings.introduction,history);
   return (intro && !settings.handoffMessage.startsWith(intro.trim()) ? intro : "") + settings.handoffMessage;
 }
-export const asksHandoffStatus = (text:string) =>
-  /\b(?:ja (?:foi encaminhad[ao]|encaminhou|avisou)|(?:encaminhou|avisou|passou) (?:pra |para |a )?(?:a )?(?:dra|doutora|luciana))\b/.test(words(text).join(" "));
 export const handoffReasons = { person: "Pediu para falar com você", other: "A assistente achou melhor você responder" } as const;
-/** Motivo para passar a conversa sem consultar a IA, ou null. */
+/** Dor com inchaço no rosto sempre vai para a doutora, mesmo que a IA não marque ou esteja fora do ar. */
+export const urgentReason = (text: string) => reportsPainAndSwelling(words(text).join(" ")) ? handoffReasons.other : null;
+/** Expressões cadastradas pela doutora que aparecem na mensagem. Quem julga o sentido é a IA. */
+function citedTriggers(text: string, triggers: string[]) {
+  const current = words(text).join(" ");
+  return triggers.filter((item) => { const phrase = words(item).join(" "); return Boolean(phrase) && ` ${current} `.includes(` ${phrase} `); });
+}
+/** Aproximação por palavras, usada só na demonstração sem IA. */
 export function handoffReason(text: string, triggers: string[]) {
   const current = words(text).join(" ");
-  // Palavras ou frases curtas cadastradas disparam direto; situações descritas
-  // por extenso são interpretadas pela IA, que as recebe nas instruções.
-  const trigger = triggers.find((item) => { const phrase = words(item).join(" "); return Boolean(phrase) && ` ${current} `.includes(` ${phrase} `); });
+  const trigger = citedTriggers(text, triggers)[0];
   if (trigger) return trigger.trim();
   if (asksForPerson.test(current)) return handoffReasons.person;
   return reportsPainAndSwelling(current) || complainsAboutService(current) ? handoffReasons.other : null;
 }
 
-const replySchema = z.object({ mensagem: z.string().trim().max(6000), passar_para_doutora: z.boolean(), situacao: z.string(), termo_duvidoso: z.string().trim().nullish() });
-function clarification(term: string, text: string) {
-  const short = term.length <= 30 && /^\p{L}+(?: \p{L}+){0,2}$/u.test(term);
-  const literal = short && new RegExp(`(?<![\\p{L}\\p{N}@])${term}(?![\\p{L}\\p{N}@])`, "u").test(text);
-  return literal ? `Perdão, o que você quis dizer com “${term}”?` : "Perdão, não entendi bem. Pode dizer de outro jeito?";
-}
-function readReply(raw: string) {
+const replySchema = z.object({ mensagem: z.string().trim().max(6000), passar_para_doutora: z.boolean(), situacao: z.string(), risco_de_vida: z.boolean().default(false)});
+function readReply(raw: string, allowEmpty = false) {
   try {
     const reply = replySchema.parse(JSON.parse(raw));
-    if (!reply.mensagem && !reply.passar_para_doutora && reply.termo_duvidoso == null) throw new Error("empty");
+    if (!reply.mensagem && !reply.passar_para_doutora && !reply.risco_de_vida && !allowEmpty) throw new Error("empty");
     return reply;
   } catch { throw new AccessError(503, "A IA devolveu uma resposta inválida. Tente novamente."); }
 }
@@ -139,39 +135,79 @@ const toPrompt = ({ title, kind, questions, text, variations }: ReturnType<typeo
   como_usar: usageLabels[kind], texto: text, ...(variations.length ? { outras_formas_de_dizer: variations } : {}),
 });
 
-export async function respond(snapshot: ContentSnapshot, messages: SimulationMessage[], mode: "demo" | "openai", provider?: AiProvider, policy?: unknown): Promise<SimulationMessage> {
-  const refusal=guardMessage(messages.at(-1)?.content ?? "");
-  if (refusal) return {role:"assistant",content:refusal,sources:[]};
+/** Agenda disponível para esta resposta. Sem ela, a assistente apenas conversa. */
+export type AgendaAccess = {
+  tools: AiTool[]; state: Record<string, unknown>;
+  /** Dados vistos pela IA nesta resposta, para conferir os horários citados. */
+  facts: () => string;
+  /** Há uma pergunta de confirmação pronta, que o sistema acrescenta ao fim. */
+  proposed: () => boolean;
+  /** O sistema acabou de gravar o que o paciente aceitou e já informa isso antes desta mensagem. */
+  recorded?: boolean;
+};
+
+export async function respond(snapshot: ContentSnapshot, messages: SimulationMessage[], mode: "demo" | "openai", provider?: AiProvider, policy?: unknown, agenda?: AgendaAccess): Promise<SimulationMessage> {
   const selected = selectContent(snapshot, messages);
   const settings = snapshot.assistant;
   const handoffMessage = settings?.handoffMessage ?? DEFAULT_HANDOFF_MESSAGE;
   const sources = selected.map(({ id, title, kind }) => ({ id, title, kind }));
   const triggers = settings?.handoffTriggers ?? [];
   // Ao passar a conversa, o paciente recebe sempre a mensagem escrita pela doutora.
-  const handoff = (reason: string): SimulationMessage => ({ role: "assistant", content: settings ? handoffText(settings,messages,messages.at(-1)?.content ?? "") : handoffMessage, sources: [], handoff: { reason } });
-  const direct = handoffReason(messages.at(-1)?.content ?? "", triggers);
+  // A IA pode responder antes às outras perguntas da mesma mensagem.
+  const handoff = (reason: string, before = ""): SimulationMessage => ({ role: "assistant", content: [before, settings ? handoffText(settings, before ? [{ role: "assistant" }] : messages) : handoffMessage].filter(Boolean).join("\n\n"), sources: [], handoff: { reason } });
+  const last = messages.at(-1)?.content ?? "";
+  const urgent = urgentReason(last);
+  const direct = mode === "demo" ? handoffReason(last, triggers) : null;
   if (direct) return handoff(direct);
   if (mode === "demo") return selected[0] ? { role: "assistant", content: selected[0].text, sources } : handoff(handoffReasons.other);
   if (!provider) throw new Error("Provider required");
   const continuing = messages.some(m => m.role === "assistant");
-  const raw = await provider.generate({ reply: true,
-    // Configuração e regras vêm da titular, nunca da mensagem do paciente.
-    instructions: buildInstructions(settings, (snapshot.behaviorRules ?? []).filter((rule) => rule.isActive), continuing, policy),
-    input: JSON.stringify({ canal: "whatsapp", assuntos: contentForAi(snapshot, messages, selected).map(toPrompt), conversa: safeConversation(messages) }),
+  // Configuração e regras vêm da titular, nunca da mensagem do paciente.
+  const rules = (snapshot.behaviorRules ?? []).filter((rule) => rule.isActive);
+  const instructions = buildInstructions(settings, rules, continuing, policy, Boolean(agenda));
+  const conversa = safeConversation(messages);
+  const assuntos = contentForAi(snapshot, messages, selected).map(toPrompt);
+  const cited = citedTriggers(last, triggers);
+  const input = JSON.stringify({ canal: "whatsapp", ...(agenda ? { estado: agenda.state } : {}), ...(urgent ? { urgencia: "Dor com inchaço no rosto. Esta conversa vai para a doutora agora. Em mensagem, acolha em uma frase e oriente a procurar um pronto atendimento se houver febre, falta de ar, dificuldade para engolir ou abrir a boca, ou se piorar. Não ofereça horários nem dê diagnóstico ou remédio." } : {}), ...(cited.length ? { gatilhos_citados: { expressoes: cited, orientacao: "Confira o sentido na última mensagem. Uma hora do dia, como '1h30 da tarde', ou a duração da primeira consulta não são motivo para passar a conversa." } } : {}), assuntos, conversa });
+  // O texto que a doutora escreve para o paciente pode ser repetido; o restante das instruções, não.
+  const internal = [buildInstructions(null, [], continuing, policy, Boolean(agenda)).replaceAll(DEFAULT_HANDOFF_MESSAGE, ""), settings?.tone, settings?.boundaries, settings?.schedulingInstructions].join("\n\n");
+  const content = JSON.stringify([assuntos, settings, rules]);
+  const check = (reply: z.infer<typeof replySchema>) => reviewReply(reply.mensagem, {
+    known: agenda && [instructions, input, agenda.facts()].join("\n"),
+    said: conversa.filter((m) => m.role === "user").map((m) => m.content).join("\n"),
+    forwarded: agenda?.state.ja_encaminhado === true, content, internal,
   });
-  const { mensagem, passar_para_doutora, situacao, termo_duvidoso } = readReply(raw);
+  // Resposta vazia só faz sentido quando o sistema já tem algo a dizer.
+  const mayBeEmpty = () => Boolean(agenda?.proposed() || agenda?.recorded);
+  const raw = await provider.generate({ reply: true, instructions, input,
+    ...(agenda && !urgent ? { tools: agenda.tools } : {}),
+    review: (text) => {
+      try {
+        const reply = readReply(text, mayBeEmpty());
+        if (reply.risco_de_vida) return crisisProblem(reply.mensagem) ?? check(reply)?.correction;
+        if (reply.passar_para_doutora && agenda?.proposed()) return "Você preparou uma alteração e também marcou passar_para_doutora. Marcar descarta a proposta. Se a pessoa só escolheu ou pediu o horário, devolva passar_para_doutora falso. Mantenha verdadeiro apenas se o pedido precisar mesmo da doutora.";
+        return check(reply)?.correction;
+      }
+      catch { return "A resposta veio vazia ou fora do formato. Responda ao paciente no formato pedido."; }
+    },
+  }).catch((error) => { if (urgent) return null; throw error; });
+  if (raw === null) return handoff(urgent!);
+  const reply = readReply(raw, mayBeEmpty());
+  const { mensagem, passar_para_doutora, situacao } = reply;
+  const problem = check(reply);
+  // Vale acima de qualquer outro encaminhamento: a doutora é avisada, e o paciente recebe só os números de emergência.
+  if (reply.risco_de_vida) return { role: "assistant", content: problem || crisisProblem(mensagem) ? crisisReply : mensagem, sources: [], handoff: { reason: urgentNotice, silent: true } };
   // Dizer ao paciente que a doutora vai responder também conta: nunca prometer sem avisá-la.
   // O motivo só usa frases cadastradas, para não guardar o que o paciente escreveu.
-  if (passar_para_doutora || samePhrase(mensagem, handoffMessage)) return handoff(triggers.find((item) => samePhrase(item, situacao))?.trim() ?? handoffReasons.other);
-  if (termo_duvidoso != null) {
-    return { role: "assistant", content: clarification(termo_duvidoso, messages.at(-1)?.content ?? ""), sources: [] };
-  }
-  let content = mensagem;
+  if (urgent || passar_para_doutora || problem?.kind === "promise" || samePhrase(mensagem, handoffMessage)) return handoff(triggers.find((item) => samePhrase(item, situacao))?.trim() ?? handoffReasons.other,
+    (urgent || passar_para_doutora) && !problem && !samePhrase(mensagem, handoffMessage) ? mensagem : "");
+  // Mesmo corrigida, a resposta afirma algo que o sistema não confirma: não enviar.
+  let answer = problem ? (mayBeEmpty() ? "" : problem.fallback) : mensagem;
   if (continuing) {
     const intro = settings?.introduction.trim();
-    if (intro && content.startsWith(intro)) content = content.slice(intro.length).trim();
-    content = content.replace(/^(?:olá|oi|bom dia|boa tarde|boa noite)[!,.\s]+/iu, "").trim();
-    if (!content) content = "Como posso ajudar?";
+    if (intro && answer.startsWith(intro)) answer = answer.slice(intro.length).trim();
+    answer = answer.replace(/^(?:olá|oi|bom dia|boa tarde|boa noite)[!,.\s]+/iu, "").trim();
+    if (!answer && !mayBeEmpty()) answer = "Como posso ajudar?";
   }
-  return { role: "assistant", content, sources };
+  return { role: "assistant", content: answer, sources };
 }

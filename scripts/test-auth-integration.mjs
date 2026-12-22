@@ -51,7 +51,11 @@ try {
     env.NODE_EXTRA_CA_CERTS = path.join(certDirectory, "cert.pem");
   }
   run(pnpm[0], [...pnpm[1], "run", "db:migrate"], env);
-  if (process.argv.includes("--adversarial-live")) {
+  if (process.argv.includes("--behavior-live") || process.argv.includes("--chat-live")) {
+    run(pnpm[0],[...pnpm[1],"--filter","@dra/backend","exec","node","--import","tsx",process.argv.includes("--chat-live")?"tests/chat-live.mjs":"tests/behavior-live.mjs","--executar",...process.argv.filter(a=>/^--(?:only|snapshot|port|minutes)=/.test(a))],env);
+  } else if (process.argv.includes("--conversation-live")) {
+    run(pnpm[0],[...pnpm[1],"--filter","@dra/backend","exec","node","--import","tsx","tests/conversation-live.mjs","--executar",...process.argv.filter(a=>a.startsWith("--only="))],env);
+  } else if (process.argv.includes("--adversarial-live")) {
     run(pnpm[0],[...pnpm[1],"--filter","@dra/backend","exec","node","--import","tsx","tests/adversarial-live.mjs","--executar"],env);
   } else if (process.argv.includes("--transfer")) {
     run(pnpm[0], [...pnpm[1], "--filter", "@dra/backend", "exec", "node", "--import", "tsx", "--test", "tests/transfer/transfer.test.ts"], env);
