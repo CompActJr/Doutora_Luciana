@@ -10,7 +10,7 @@ import { StatusBadge } from "@/components/app/status-badge";
 import { Button } from "@/components/ui/button";
 import { summarizeWhatsapp, useWhatsappStatus } from "@/lib/whatsapp";
 import { summarizeOpenAiUsage, useAiStatus, useOpenAiUsage } from "@/lib/openai-usage";
-import { HandoffSettings } from "../handoffs/handoff-workspace";
+import { WhatsappConnection } from "./whatsapp-connection";
 import { AutomationSettings } from "./automation-settings";
 
 export function IntegrationsWorkspace() {
@@ -22,7 +22,7 @@ export function IntegrationsWorkspace() {
   const consumption = summarizeOpenAiUsage(useOpenAiUsage(refresh));
 
   return <div data-testid="integrations">
-    <header className="mb-6"><h1 className="text-[28px] font-bold tracking-tight text-navy-900 md:text-4xl">Integrações</h1><p className="mt-2 text-sm text-ink-soft">Os serviços do painel. Acesso exclusivo da Dra. Luciana.</p></header>
+    <header className="mb-6"><h1 className="text-[28px] font-bold tracking-tight text-navy-900 md:text-4xl">Integrações</h1><p className="mt-2 text-sm text-ink-soft">Conecte os serviços e escolha como a assistente atende. O ícone de informação explica cada opção.</p></header>
     <div className="grid min-w-0 items-start gap-5 md:grid-cols-[repeat(auto-fit,minmax(340px,1fr))]">
       <AppCard role="region" aria-labelledby="openai-heading" className="gap-0 bg-navy-900 p-[26px] text-white" aria-busy={loading}>
         <div className="flex flex-wrap items-start justify-between gap-2"><span className="grid size-14 place-items-center rounded-field bg-white"><IntegrationLogo integration="openai" decorative className="size-8" /></span><div className="flex items-center gap-2"><StatusBadge status={status?.available ? "connected" : "disconnected"} dot>{loading ? "Consultando…" : error ? "Indisponível" : status?.available ? "Configurada" : "Não configurada"}</StatusBadge><Button variant="ghost" size="icon" className="text-white hover:bg-navy-800 hover:text-white focus-visible:outline-white!" aria-label="Atualizar estado da IA" disabled={loading} onClick={() => setRefresh(value => value + 1)}><RotateCw /></Button></div></div>
@@ -39,10 +39,10 @@ export function IntegrationsWorkspace() {
         <h2 id="whatsapp-heading" className="mt-5 text-xl font-extrabold">WhatsApp</h2><p className="mt-1 text-sm text-ink-soft">Atendimento real aos pacientes, via n8n</p>
         <dl className="mt-5 overflow-hidden rounded-field bg-ivory text-sm [&>div]:flex [&>div]:flex-wrap [&>div]:justify-between [&>div]:gap-2 [&>div]:px-4 [&>div]:py-3 [&>div+div]:border-t [&>div+div]:border-line [&_dt]:text-ink-soft [&_dd]:font-bold"><div><dt>Número</dt><dd>{connection?.numberEnding ? `Final ${connection.numberEnding}` : "Indisponível"}</dd></div><div><dt>Automação n8n</dt><dd>{!connection?.provider ? "Em preparação" : connection.mode==="paused"?"Pausada por segurança":connection.mode==="off"?"Desligada":connection.mode==="all"?"Todos, exceto ignorados":"Modo de teste"}</dd></div><div><dt>Última resposta enviada</dt><dd>Indisponível</dd></div></dl>
         <p className="mt-3 text-xs text-ink-soft" role="status">{connection && !connection.provider ? "O atendimento pelo WhatsApp ainda não foi ativado." : whatsapp.detail}</p>
-        <Button asChild variant="secondary" className="mt-5 w-full"><Link href="/simulador">Testar no simulador</Link></Button>
+        <WhatsappConnection connection={connection} onChanged={() => setRefresh(value => value + 1)} />
+        <Button asChild variant="secondary" className="mt-2 w-full"><Link href="/simulador">Testar no simulador</Link></Button>
       </AppCard>
     </div>
-    <HandoffSettings />
-    <AutomationSettings onSaved={()=>setRefresh(n=>n+1)} hasTestNumbers={connection?.testMode} />
+    <AutomationSettings onSaved={()=>setRefresh(n=>n+1)} />
   </div>;
 }

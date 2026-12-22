@@ -10,29 +10,29 @@ export async function runHandoffChecks({ page, database, root, pass }) {
   const fits = async (label) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, label);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("http://localhost:3100/configuracoes/integracoes");
-  await page.getByRole("heading", { name: "Aviso no seu WhatsApp" }).waitFor();
+  await page.getByRole("heading", { name: "Avisos para você" }).waitFor();
   assert.equal(await page.locator('a[href="/conversas"]').count(),0);
   assert.equal(await banner.count(), 0);
   const hours = page.getByRole("spinbutton", { name: "Horas sem mensagens" });
   assert.equal(await hours.inputValue(), "24");
   await hours.fill("12");
   await page.getByRole("button", { name: "Salvar prazo" }).click();
-  await page.getByText("Prazo de retomada atualizado.").waitFor();
+  await page.getByText("Prazo de retomada atualizado.").first().waitFor();
   await page.reload();
   assert.equal(await hours.inputValue(), "12");
   pass("Prazo de retomada salvo e mantido ao recarregar Integrações");
 
-  await page.getByRole("button", { name: "Desligar pausa" }).click();
-  await page.getByText("A assistente continua respondendo após encaminhar.").waitFor();
+  await page.getByRole("switch", { name: "Pausar após encaminhar" }).click();
+  await page.getByText("A assistente continua respondendo após encaminhar.").first().waitFor();
   assert.equal(await hours.count(), 0, "sem pausa, o prazo de retomada fica oculto");
   assert.equal((await database.handoffSettings.findUniqueOrThrow({ where: { id: "clinic" } })).pauseEnabled, false);
   await page.reload();
-  await page.getByRole("button", { name: "Ligar pausa" }).click();
-  await page.getByText("A assistente volta a parar de responder após encaminhar.").waitFor();
+  await page.getByRole("switch", { name: "Pausar após encaminhar" }).click();
+  await page.getByText("A assistente volta a parar de responder após encaminhar.").first().waitFor();
   assert.equal(await hours.inputValue(), "12");
   pass("Pausa após encaminhar desligada e religada em Integrações");
 
-  const form = page.getByRole("form", { name: "Aviso no seu WhatsApp" }), phone = page.getByLabel("Seu número com DDD");
+  const form = page.getByRole("form", { name: "Aviso no seu WhatsApp" }), phone = page.getByLabel("Seu número pessoal", { exact: true });
   await phone.fill("98765"); await form.getByRole("button", { name: "Salvar número" }).click();
   await form.getByRole("alert").filter({ hasText: "Informe o DDD" }).waitFor();
   await phone.fill("21 91234-5678"); await form.getByRole("button", { name: "Salvar número" }).click();

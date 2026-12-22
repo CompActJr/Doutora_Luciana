@@ -86,6 +86,8 @@ export type ContentVersionsResponse = { items: ContentVersionSummary[]; total: n
 // Gasto e uso do mês informados pela própria OpenAI (organização inteira). Saldo restante não tem API pública.
 export type OpenAiUsageResponse = { state: "unconfigured" | "available" | "unavailable"; periodStart: string | null; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; requests: number | null; checkedAt: string | null };
 export type WhatsappStatusResponse = { mode?: "off" | "test" | "all" | "paused"; provider: "evolution" | null; state: "connected" | "connecting" | "disconnected" | "unavailable"; numberEnding: string | null; testMode: boolean };
+/** QR Code em PNG (data URL) para ler no celular; nulo enquanto a Evolution prepara o código. */
+export type WhatsappPairingResponse = { state: "connected" | "waiting"; qrCode: string | null };
 /** Configuração de aviso e retomada, sem dados dos pacientes. */
 export type HandoffsResponse = { resumeHours: number; pauseEnabled: boolean; alertPhone: string | null };
 /** Resposta ao n8n: alert é o aviso para o número da doutora; handoff encerra o histórico curto. */

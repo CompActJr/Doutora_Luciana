@@ -1,50 +1,152 @@
 "use client";
 
-import { useFeedback } from "@/components/ui/feedback";
-
 import { useEffect, useState } from "react";
-import { apiRequest } from "@/lib/api";
-import { AppCard } from "@/components/app/app-card";
+import { CalendarClock, MessageCircle, Plus, X } from "lucide-react";
+import { Field } from "@/components/app/field";
+import { InfoHint } from "@/components/app/info-hint";
+import { Segmented } from "@/components/app/segmented";
+import { SettingsCard } from "@/components/app/settings-card";
+import { Switch, SwitchRow } from "@/components/app/switch-row";
 import { Button } from "@/components/ui/button";
+import { useFeedback } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { HandoffSettings } from "@/components/handoffs/handoff-workspace";
+import { ApiError, apiRequest } from "@/lib/api";
+import { samePhone, useHandoffs } from "@/lib/handoffs";
 import { useUnsavedChanges } from "@/lib/unsaved-changes";
+import { NumberList } from "./number-list";
 
-type Policy = {audience?:"test"|"all";ignoredNumbers?:string[];durationMinutes:number;horizonDays:number;minimumNoticeMinutes:number;cancellationNoticeHours:number;workingDays:number[];intervals:{day:number;start:string;end:string}[];daysOff:string[]};
-type Settings = {revision:number;enabled:boolean;schedulingEnabled:boolean;policy:Policy};
-const days=["Domingo","Segunda-feira","Terça-feira","Quarta-feira","Quinta-feira","Sexta-feira","Sábado"];
-export function AutomationSettings({hasTestNumbers,onSaved}:{hasTestNumbers?:boolean;onSaved:()=>void}) {
-  const [value,setValue]=useState<Settings|null>(null),[saved,setSaved]=useState(""),[error,setError]=useFeedback("error"),[busy,setBusy]=useState(false),[notice,setNotice]=useFeedback("success");
-  useEffect(()=>{let active=true;apiRequest<Settings>("/automation-settings").then(v=>{if(active){setValue(v);setSaved(JSON.stringify(v));}}).catch(()=>{if(active)setError("Não foi possível carregar as regras do atendimento.");});return()=>{active=false;};},[setError]);
-  const dirty=Boolean(value&&JSON.stringify(value)!==saved);
-  useUnsavedChanges(dirty,()=>{if(saved)setValue(JSON.parse(saved) as Settings);});
-  if(!value)return <AppCard><h2 className="text-xl font-bold">Atendimento e agendamento</h2><p role={error?"alert":"status"}>{error||"Carregando regras…"}</p></AppCard>;
-  const policy=(p:Partial<Policy>)=>{setValue({...value,policy:{...value.policy,...p}});setNotice("");};
-  return <AppCard className="mt-5 p-6"><form className="space-y-5" onSubmit={async e=>{e.preventDefault();setBusy(true);setError("");setNotice("");try{const v=await apiRequest<Settings>("/automation-settings",{method:"PUT",body:JSON.stringify({...value,policy:{...value.policy,ignoredNumbers:[...new Set((value.policy.ignoredNumbers??[]).map(n=>n.replace(/[+().\s-]/g,"")).filter(Boolean))],daysOff:value.policy.daysOff.map(d=>d.trim()).filter(Boolean)}})});setValue(v);setSaved(JSON.stringify(v));onSaved();setNotice("Regras salvas. Valem para as próximas mensagens e confirmações.");}catch{setError("Não foi possível salvar. Revise os números e os períodos. Se houver conflito, recarregue a página.");}finally{setBusy(false);}}}>
-    <div><h2 className="text-xl font-bold">Atendimento e agendamento</h2><p className="mt-2 text-sm text-ink-soft">A assistente usa a agenda selecionada no painel e o fuso dela. Trocar a agenda ou estas regras exige uma nova confirmação dos horários pendentes.</p></div>
-    <fieldset disabled={busy} className="space-y-5"><legend className="sr-only">Regras da assistente</legend>
-      <label className="flex items-center gap-3"><input type="checkbox" checked={value.enabled} onChange={e=>setValue({...value,enabled:e.target.checked})}/>Responder no WhatsApp</label>
-      <label className="block text-sm">Quem pode receber respostas
-        <select className="mt-1 block min-h-11 w-full rounded-field border border-line bg-white px-3" value={value.policy.audience??"test"} onChange={e=>policy({audience:e.target.value==="all"?"all":"test"})}>
-          <option value="test">Somente números de teste</option>
-          <option value="all">Atender todos, exceto contatos ignorados</option>
-        </select>
-      </label>
-      <p className="text-sm text-ink-soft">{!value.enabled?"Respostas automáticas desligadas.":value.policy.audience==="all"?"Ao salvar, a assistente poderá responder a pacientes reais.":hasTestNumbers===false?"Nenhum número de teste cadastrado. Ninguém receberá respostas.":"Apenas os números de teste cadastrados poderão receber respostas."}</p>
-      <label className="block text-sm">Contatos ignorados nos dois modos (até 200, um por linha, com código do país e DDD)
-        <textarea className="mt-1 block w-full rounded-field border border-line bg-white p-3" rows={3} value={value.policy.ignoredNumbers?.join("\n")??""} onChange={e=>policy({ignoredNumbers:e.target.value.split("\n")})}/>
-      </label>
-      <label className="flex items-center gap-3"><input type="checkbox" checked={value.schedulingEnabled} onChange={e=>setValue({...value,schedulingEnabled:e.target.checked})}/>Permitir agendamento pela assistente</label>
-      <p className="text-sm text-ink-soft">Essa opção também permite que o simulador consulte e altere o Google Agenda após sua confirmação, mesmo com as respostas do WhatsApp desligadas.</p>
-      <fieldset><legend className="mb-3 font-bold">Dias de atendimento</legend><div className="flex flex-wrap gap-4">{days.map((day,i)=><label key={day} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={value.policy.workingDays.includes(i)} onChange={e=>policy({workingDays:e.target.checked?[...value.policy.workingDays,i].sort():value.policy.workingDays.filter(d=>d!==i)})}/>{day}</label>)}</div></fieldset>
-      <div className="grid gap-4 sm:grid-cols-2">{([ ["durationMinutes","Duração da consulta (minutos)",15,240],["horizonDays","Oferecer horários nos próximos dias",1,90],["minimumNoticeMinutes","Antecedência para agendar (minutos)",0,10080],["cancellationNoticeHours","Antecedência para cancelar ou remarcar (horas)",0,168] ] as const).map(([key,label,min,max])=><label key={key} className="space-y-2 text-sm"><span>{label}</span><Input type="number" required min={min} max={max} value={value.policy[key]} onChange={e=>policy({[key]:Number(e.target.value)})}/></label>)}</div>
-      <div className="space-y-3"><h3 className="font-bold">Períodos de atendimento</h3><p className="text-sm text-ink-soft">Cadastre somente horários confirmados pela doutora. Dias sem período não oferecem consultas.</p>
-        {value.policy.intervals.map((v,i)=><div key={i} className="flex flex-wrap items-end gap-2"><label className="text-sm">Dia<select aria-label={`Dia do período ${i+1}`} className="mt-1 block min-h-11 rounded-field border border-line bg-white px-3" value={v.day} onChange={e=>policy({intervals:value.policy.intervals.map((a,j)=>j===i?{...a,day:Number(e.target.value)}:a)})}>{days.map((d,j)=><option key={d} value={j}>{d}</option>)}</select></label><label className="text-sm">Início<Input aria-label={`Início do período ${i+1}`} type="time" required value={v.start} onChange={e=>policy({intervals:value.policy.intervals.map((a,j)=>j===i?{...a,start:e.target.value}:a)})}/></label><label className="text-sm">Fim<Input aria-label={`Fim do período ${i+1}`} type="time" required value={v.end} onChange={e=>policy({intervals:value.policy.intervals.map((a,j)=>j===i?{...a,end:e.target.value}:a)})}/></label><Button type="button" variant="ghost" aria-label={`Remover período ${i+1}`} onClick={()=>policy({intervals:value.policy.intervals.filter((_,j)=>j!==i)})}>Remover</Button></div>)}
-        <Button type="button" variant="secondary" disabled={value.policy.intervals.length>=21} onClick={()=>policy({intervals:[...value.policy.intervals,{day:1,start:"09:00",end:"12:00"}]})}>Adicionar período</Button>
+type Interval = { day: number; start: string; end: string };
+type Policy = { audience?: "test" | "all"; testNumbers?: string[]; ignoredNumbers?: string[]; durationMinutes: number; horizonDays: number; minimumNoticeMinutes: number; cancellationNoticeHours: number; workingDays: number[]; intervals: Interval[]; daysOff: string[] };
+type Settings = { revision: number; enabled: boolean; schedulingEnabled: boolean; policy: Policy };
+
+const days = ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"];
+const week = [1, 2, 3, 4, 5, 6, 0];
+const minutes = (value: number) => value % 60 ? `${value} minutos` : value === 60 ? "1 hora" : `${value / 60} horas`;
+const hours = (value: number) => value === 0 ? "Sem antecedência" : value % 24 ? minutes(value * 60) : value === 24 ? "1 dia" : `${value / 24} dias`;
+const choices: { key: "durationMinutes" | "horizonDays" | "minimumNoticeMinutes" | "cancellationNoticeHours"; label: string; options: number[]; format: (value: number) => string; hint: string }[] = [
+  { key: "durationMinutes", label: "Duração da consulta", options: [15, 20, 30, 40, 45, 50, 60, 75, 90, 120, 150, 180, 240], format: minutes, hint: "Tempo reservado na agenda para cada consulta marcada pela assistente." },
+  { key: "horizonDays", label: "Oferecer horários até", options: [7, 15, 30, 45, 60, 90], format: value => `${value} dias à frente`, hint: "Até quantos dias a partir de hoje a assistente pode oferecer vagas." },
+  { key: "minimumNoticeMinutes", label: "Antecedência para agendar", options: [0, 30, 60, 120, 240, 480, 720, 1440, 2880], format: value => value % 60 ? minutes(value) : hours(value / 60), hint: "Tempo mínimo entre o pedido e a consulta. Com 8 horas, um pedido às 9h só recebe vagas a partir das 17h." },
+  { key: "cancellationNoticeHours", label: "Antecedência para alterar", options: [0, 2, 4, 6, 12, 24, 48, 72, 168], format: hours, hint: "Vale para cancelar ou remarcar. Com menos tempo do que isso, a assistente não altera a consulta sozinha." },
+];
+
+function scheduleProblem(policy: Policy, day: number) {
+  const periods = policy.intervals.filter(item => item.day === day).sort((a, b) => a.start.localeCompare(b.start));
+  if (periods.some(item => !item.start || !item.end || item.start >= item.end)) return "O fim precisa ser depois do início.";
+  if (periods.some((item, index) => index > 0 && item.start < periods[index - 1].end)) return "Há períodos sobrepostos.";
+  return "";
+}
+
+export function AutomationSettings({ onSaved }: { onSaved: () => void }) {
+  const [value, setValue] = useState<Settings | null>(null), [saved, setSaved] = useState(""), [busy, setBusy] = useState(false), [dayOff, setDayOff] = useState("");
+  const [error, setError] = useFeedback("error"), [notice, setNotice] = useFeedback("success");
+  const alertPhone = useHandoffs().data?.alertPhone;
+  useEffect(() => {
+    let active = true;
+    apiRequest<Settings>("/automation-settings").then(loaded => { if (active) { setValue(loaded); setSaved(JSON.stringify(loaded)); } }).catch(() => { if (active) setError("Não foi possível carregar as regras do atendimento."); });
+    return () => { active = false; };
+  }, [setError]);
+  const dirty = Boolean(value && JSON.stringify(value) !== saved);
+  const discard = () => { if (saved) setValue(JSON.parse(saved) as Settings); setError(""); };
+  useUnsavedChanges(dirty, discard);
+  if (!value) return <div className="mt-5 grid gap-5"><HandoffSettings /><p role={error ? "alert" : "status"}>{error || "Carregando regras…"}</p></div>;
+
+  const { policy } = value;
+  const change = (next: Partial<Settings>) => { setValue({ ...value, ...next }); setNotice(""); setError(""); };
+  const update = (next: Partial<Policy>) => change({ policy: { ...policy, ...next } });
+  const testNumbers = policy.testNumbers ?? [];
+  const all = policy.audience === "all";
+  // A API também confere os dias desligados, então eles contam aqui.
+  const invalid = week.some(day => scheduleProblem(policy, day));
+  const editInterval = (target: Interval, next: Partial<Interval>) => update({ intervals: policy.intervals.map(item => item === target ? { ...item, ...next } : item) });
+
+  async function save() {
+    if (!value) return;
+    if (invalid) { setError("Revise os horários destacados antes de salvar."); return; }
+    if (value.schedulingEnabled && !policy.intervals.length) { setError("Informe ao menos um horário para permitir o agendamento."); return; }
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await apiRequest<Settings>("/automation-settings", { method: "PUT", body: JSON.stringify(value) });
+      setValue(result); setSaved(JSON.stringify(result)); onSaved();
+      setNotice("Regras salvas. Valem para as próximas mensagens e confirmações.");
+    } catch (cause) {
+      setError(cause instanceof ApiError && cause.status === 409 ? "As regras mudaram em outra tela. Recarregue a página." : "Não foi possível salvar. Revise os números e os horários.");
+    } finally { setBusy(false); }
+  }
+  function toggleDay(day: number, on: boolean) {
+    const empty = !policy.intervals.some(item => item.day === day);
+    update({ workingDays: on ? [...policy.workingDays, day].sort() : policy.workingDays.filter(item => item !== day),
+      ...(on && empty && policy.intervals.length < 21 ? { intervals: [...policy.intervals, { day, start: "09:00", end: "12:00" }] } : {}) });
+  }
+
+  return <div className="mt-5 grid min-w-0 gap-5" aria-busy={busy}>
+    <div className="grid min-w-0 items-start gap-5 lg:grid-cols-2">
+      <SettingsCard icon={MessageCircle} title="Quem a assistente atende" description="Ligue as respostas e escolha quem pode recebê-las.">
+        <SwitchRow label="Responder no WhatsApp" checked={value.enabled} disabled={busy} onChange={enabled => change({ enabled })}
+          description={value.enabled ? "A assistente responde automaticamente." : "Respostas automáticas desligadas."}
+          hint="Desligar interrompe todas as respostas automáticas, sem desconectar o WhatsApp." />
+        <div className="grid gap-2">
+          <div className="flex items-center gap-1"><span className="text-sm font-bold">Quem recebe respostas</span><InfoHint label="Sobre: Quem recebe respostas">Use “Só números de teste” enquanto estiver conferindo as respostas. Em “Todos”, a assistente responde aos pacientes reais.</InfoHint></div>
+          <Segmented label="Quem recebe respostas" className="flex w-full" disabled={busy} value={all ? "all" : "test"} onValueChange={audience => update({ audience })} options={[{ value: "test", label: "Só números de teste" }, { value: "all", label: "Todos" }]} />
+          {all && <p className="rounded-field bg-gold-50 px-4 py-3 text-sm text-gold-700">Com as respostas ligadas, a assistente atende pacientes reais.</p>}
+        </div>
+        {!all && <NumberList label="Números de teste" max={20} numbers={testNumbers} disabled={busy} onChange={numbers => update({ testNumbers: numbers })}
+          empty="Nenhum número de teste. Ninguém receberá respostas." hint="Só estes números recebem respostas no modo de teste. Inclua o DDD. Para outro país, comece com + e o código." />}
+        {!all && alertPhone && testNumbers.some(number => samePhone(number, alertPhone)) && <p role="status" className="rounded-field bg-gold-50 px-4 py-3 text-sm text-gold-700">Seu número pessoal está nesta lista, mas não receberá respostas porque é o número dos avisos. Use outro celular para testar.</p>}
+        <NumberList label="Contatos ignorados" max={200} numbers={policy.ignoredNumbers ?? []} disabled={busy} onChange={numbers => update({ ignoredNumbers: numbers })}
+          empty="Nenhum contato ignorado." hint="A assistente nunca responde estes números, nem no modo de teste. Útil para família, fornecedores e colegas." />
+      </SettingsCard>
+      <HandoffSettings />
+    </div>
+
+    <SettingsCard icon={CalendarClock} title="Agenda e horários" description="Quando a assistente pode oferecer consultas. Ela usa a agenda do Google selecionada acima.">
+      <SwitchRow label="Permitir agendamento pela assistente" checked={value.schedulingEnabled} disabled={busy} onChange={schedulingEnabled => change({ schedulingEnabled })}
+        description="Ela marca, remarca e cancela depois que o paciente confirma."
+        hint="Também vale para o simulador, que altera a agenda de verdade após a confirmação. O paciente só altera consultas vinculadas ao WhatsApp dele; as demais são encaminhadas para você." />
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{choices.map(({ key, label, options, format, hint }) => <Field key={key} label={label} hint={hint}>
+        {props => <NativeSelect {...props} disabled={busy} value={policy[key]} onChange={event => update({ [key]: Number(event.target.value) })}>
+          {[...new Set([...options, policy[key]])].sort((a, b) => a - b).map(option => <NativeSelectOption key={option} value={option}>{format(option)}</NativeSelectOption>)}
+        </NativeSelect>}
+      </Field>)}</div>
+      <div>
+        <div className="mb-2 flex items-center gap-1"><h3 className="text-sm font-bold">Horários de atendimento</h3><InfoHint label="Sobre: Horários de atendimento">Ligue os dias em que atende e informe os períodos. Para deixar o almoço livre, use dois períodos no mesmo dia.</InfoHint></div>
+        <ul className="divide-y divide-line rounded-field border border-line-strong">{week.map(day => {
+          const on = policy.workingDays.includes(day), periods = policy.intervals.filter(item => item.day === day), problem = scheduleProblem(policy, day);
+          return <li key={day} className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center">
+            <div className="flex min-h-11 items-center gap-3 md:w-48"><Switch aria-label={days[day]} checked={on} disabled={busy} onCheckedChange={checked => toggleDay(day, checked)} /><span className="text-sm font-bold">{days[day]}</span></div>
+            {!on && !problem ? <span className="text-sm text-ink-soft">Não atende</span> : <div className="grid min-w-0 flex-1 gap-2">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                {periods.map((item, index) => <div key={index} className="flex items-center gap-1.5">
+                  <Input type="time" className="w-[100px] px-2" aria-label={`${days[day]}, início do período ${index + 1}`} aria-invalid={problem ? true : undefined} disabled={busy} value={item.start} onChange={event => editInterval(item, { start: event.target.value })} />
+                  <span className="text-sm text-ink-soft">às</span>
+                  <Input type="time" className="w-[100px] px-2" aria-label={`${days[day]}, fim do período ${index + 1}`} aria-invalid={problem ? true : undefined} disabled={busy} value={item.end} onChange={event => editInterval(item, { end: event.target.value })} />
+                  <button type="button" disabled={busy} aria-label={`${days[day]}, remover período ${index + 1}`} onClick={() => update({ intervals: policy.intervals.filter(other => other !== item) })} className="grid size-9 cursor-pointer place-items-center rounded-full text-ink-soft hover:bg-ivory focus-visible:outline-2"><X aria-hidden="true" className="size-4" /></button>
+                </div>)}
+                {!periods.length && <span className="text-sm text-ink-soft">Sem horários: nenhuma vaga será oferecida.</span>}
+                <Button variant="ghost" size="sm" aria-label={`${days[day]}, adicionar período`} disabled={busy || policy.intervals.length >= 21} onClick={() => update({ intervals: [...policy.intervals, periods.length ? { day, start: "14:00", end: "18:00" } : { day, start: "09:00", end: "12:00" }] })}><Plus />Período</Button>
+              </div>
+              {problem && <p role="alert" className="text-xs text-danger-700">{problem}</p>}
+            </div>}
+          </li>;
+        })}</ul>
       </div>
-      <label className="block space-y-2 text-sm"><span>Dias sem atendimento (uma data AAAA-MM-DD por linha)</span><textarea className="block min-h-24 w-full rounded-field border border-line bg-white p-3" value={value.policy.daysOff.join("\n")} onChange={e=>policy({daysOff:e.target.value.split("\n")})}/></label>
-      <p className="text-sm text-ink-soft">Para confirmar, cancelar ou remarcar, a consulta precisa estar vinculada ao WhatsApp que a agendou. Consultas antigas são encaminhadas à doutora. O paciente confirma cada alteração antes da gravação.</p>
-    </fieldset>
-    {error&&<p role="alert" className="text-danger-700">{error}</p>}{notice&&<p role="status" className="text-success-700">{notice}</p>}
-    <Button type="submit" disabled={busy||!dirty}>{busy?"Salvando…":"Salvar regras de atendimento"}</Button>
-  </form></AppCard>;
+      <div className="grid gap-3">
+        <Field label="Dias sem atendimento" hint="Feriados, férias e folgas. A assistente não oferece vagas nessas datas.">
+          {props => <div className="flex max-w-md gap-2"><Input {...props} type="date" disabled={busy} value={dayOff} onChange={event => setDayOff(event.target.value)} />
+            <Button variant="secondary" className="min-h-12" aria-label="Adicionar dia sem atendimento" disabled={busy || !dayOff} onClick={() => { update({ daysOff: [...new Set([...policy.daysOff, dayOff])].sort() }); setDayOff(""); }}><Plus />Adicionar</Button></div>}
+        </Field>
+        {policy.daysOff.length ? <ul aria-label="Dias sem atendimento" className="flex flex-wrap gap-2">{policy.daysOff.map(date => { const label = date.split("-").reverse().join("/"); return <li key={date} className="flex items-center rounded-full bg-navy-50 pl-4 text-sm font-bold text-navy-900">{label}<button type="button" disabled={busy} aria-label={`Remover ${label}`} onClick={() => update({ daysOff: policy.daysOff.filter(item => item !== date) })} className="grid size-11 cursor-pointer place-items-center rounded-full hover:bg-navy-100 focus-visible:outline-2"><X aria-hidden="true" className="size-4" /></button></li>; })}</ul>
+          : <p className="text-xs text-ink-soft">Nenhuma data cadastrada.</p>}
+      </div>
+    </SettingsCard>
+
+    {notice && <p role="status" className="text-sm text-success-700">{notice}</p>}
+    {(dirty || busy || error) && <div className="sticky bottom-[96px] z-10 flex flex-wrap items-center gap-3 rounded-card border border-line-strong bg-white p-4 shadow-float md:bottom-4">
+      <p role={error ? "alert" : undefined} className={`min-w-0 flex-1 basis-48 text-sm font-bold ${error ? "text-danger-700" : "text-ink"}`}>{error || "Há alterações não salvas."}</p>
+      <Button variant="secondary" disabled={busy || !dirty} onClick={discard}>Descartar</Button>
+      <Button disabled={busy || !dirty} onClick={() => void save()}>{busy ? "Salvando…" : "Salvar regras de atendimento"}</Button>
+    </div>}
+  </div>;
 }

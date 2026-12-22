@@ -6,6 +6,8 @@ import type { GoogleEvent } from "../calendar/google.js";
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 export const schedulingPolicySchema = z.strictObject({
   audience: z.enum(["test", "all"]).optional(),
+  // Cadastrados em Integrações. Ausente: vale a lista do servidor, até o primeiro salvamento.
+  testNumbers: z.array(z.string().regex(/^\d{10,15}$/)).max(20).optional(),
   ignoredNumbers: z.array(z.string().regex(/^\d{10,15}$/)).max(200).optional(),
   durationMinutes: z.number().int().min(15).max(240),
   horizonDays: z.number().int().min(1).max(90),
@@ -21,6 +23,11 @@ export const schedulingPolicySchema = z.strictObject({
     if (p.intervals.slice(0, i).some(b => a.day === b.day && a.start < b.end && a.end > b.start)) ctx.addIssue({ code: "custom", message: "Períodos sobrepostos", path: ["intervals", i] });
   }
 });
+/** Números de teste em vigor. A lista salva no painel, mesmo vazia, substitui a do servidor. */
+export function testNumbers(policy: unknown, fallback?: string) {
+  const saved = (policy as { testNumbers?: unknown } | null | undefined)?.testNumbers;
+  return Array.isArray(saved) ? saved.map(String) : (fallback ?? "").split(",").map(item => item.trim()).filter(Boolean);
+}
 export type SchedulingPolicy = z.infer<typeof schedulingPolicySchema>;
 // Configuração inicial fornecida pelo usuário em 15/12/2026; editável pela doutora.
 export const emptyPolicy: SchedulingPolicy = { durationMinutes: 60, horizonDays: 30, minimumNoticeMinutes: 480, cancellationNoticeHours: 24, workingDays:[1,2,3,4,5], intervals: [{day:1,start:"10:00",end:"18:00"},{day:2,start:"14:00",end:"18:00"},{day:3,start:"08:30",end:"12:00"},{day:4,start:"08:30",end:"12:00"},{day:5,start:"08:30",end:"18:00"}], daysOff: [] };

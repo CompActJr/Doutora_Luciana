@@ -1,5 +1,6 @@
 import { lockSafety, optedOut, recordStop, stopRequest, suspended } from "./safety.js";
 import { patientKey } from "./scheduling.js";
+import { testNumbers } from "./policy.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { AutomationContentResponse, WhatsappReplyResponse } from "@dra/contracts";
@@ -83,8 +84,8 @@ export async function registerAutomationRoutes(app: FastifyInstance, services: A
     const parsed = whatsappInput.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ message: "Mensagem inválida." });
     const input = parsed.data;
-    if (!isAllowedNumber(env.WHATSAPP_TEST_ALLOWED_NUMBERS, input.from)) return { action: "ignore" as const };
     const settings=await database.automationSettings.findUnique({where:{id:"clinic"}});
+    if (!isAllowedNumber(testNumbers(settings?.policy, env.WHATSAPP_TEST_ALLOWED_NUMBERS).join(","), input.from)) return { action: "ignore" as const };
     const key=patientKey(settings?.identitySecret??env.BETTER_AUTH_SECRET,phoneKey(input.from));
     const stop=stopRequest(input.text);
     if(stop)await database.$transaction(async tx=>{await lockSafety(tx);await recordStop(tx,key,stop);});

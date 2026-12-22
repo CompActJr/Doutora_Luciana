@@ -75,7 +75,7 @@ export async function registerAuthRoutes(app: FastifyInstance, { auth, database,
   await registerContentRoutes(app, { database, currentUser });
   await registerWhatsappRoutes(app, { database, env, currentUser, transport: whatsappTransport });
   await registerHandoffRoutes(app, { database, currentUser });
-  await registerAutomationSettingsRoutes(app, { database, currentUser });
+  await registerAutomationSettingsRoutes(app, { database, env, currentUser });
   await registerAiUsageRoutes(app, { env, currentUser, transport: openAiUsageTransport });
   const google = calendarProvider ?? (env.GOOGLE_CALENDAR_CLIENT_ID && env.GOOGLE_CALENDAR_CLIENT_SECRET ? createGoogleCalendarProvider(env.GOOGLE_CALENDAR_CLIENT_ID, env.GOOGLE_CALENDAR_CLIENT_SECRET) : undefined);
   await registerSimulationRoutes(app, { database, currentUser, env, google, provider: aiProvider ?? createAiProvider(env) });

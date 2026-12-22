@@ -289,6 +289,14 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     const input={from,messageId:"only-all",text:"Oi"};
     assert.equal((await runtime.enqueue(input)).accepted,false);
     const all={...body,enabled:true,revision:off.json().revision+1,policy:{...policy,audience:"all"}};
+    // A lista do painel substitui a do servidor, inclusive quando fica vazia.
+    const tests=await put({...all,policy:{...policy,audience:"test",testNumbers:[from]}});assert.equal(tests.statusCode,200);
+    assert.deepEqual(tests.json().policy.testNumbers,[from]);
+    const stored=()=>database.automationSettings.findUniqueOrThrow({where:{id:"clinic"}});
+    assert.equal(runtime.allowed(await stored(),from),true);assert.equal(runtime.allowed(await stored(),"5511987654321"),false);
+    const none=await put({...all,revision:tests.json().revision,policy:{...policy,audience:"test",testNumbers:[]}});assert.equal(none.statusCode,200);
+    assert.equal(runtime.allowed(await stored(),"5511987654321"),false);
+    all.revision=none.json().revision;
     const saved=await put(all);assert.equal(saved.statusCode,200);
     const accepted=await queue("Oi",input.messageId,from);assert.equal(accepted.accepted,true);
     await runtime.process(accepted.id!);

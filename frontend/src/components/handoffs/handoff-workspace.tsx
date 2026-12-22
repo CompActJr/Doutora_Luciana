@@ -3,7 +3,9 @@
 import { useFeedback } from "@/components/ui/feedback";
 
 import { useState, type FormEvent } from "react";
-import { AppCard } from "@/components/app/app-card";
+import { BellRing } from "lucide-react";
+import { SettingsCard } from "@/components/app/settings-card";
+import { SwitchRow } from "@/components/app/switch-row";
 import { Field } from "@/components/app/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,19 +17,18 @@ const problem = (error: unknown) => error instanceof Error ? error.message : "N�
 export function HandoffSettings() {
   const { data, error, loading, refresh } = useHandoffs();
   const [notice, setNotice] = useFeedback("success");
+  const saved = (text: string) => { setNotice(text); reloadHandoffs(); };
 
-  return <section>
-    <p role="status" className="mb-4 text-sm text-success-700 empty:hidden">{notice}</p>
-    {loading && !data && <p role="status">Carregando configurações de aviso…</p>}
-    {error && <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-sm text-danger-700"><p>{error}</p><Button variant="secondary" onClick={() => void refresh().catch(() => {})}>Tentar novamente</Button></div>}
-    <div className="mt-5">
-      {data && <div className="grid gap-5">
-        <PauseToggle enabled={data.pauseEnabled} onSaved={text => { setNotice(text); reloadHandoffs(); }} />
-        {data.pauseEnabled && <ResumeHours key={data.resumeHours} saved={data.resumeHours} onSaved={() => { setNotice("Prazo de retomada atualizado."); reloadHandoffs(); }} />}
-        <AlertPhone key={data.alertPhone ?? ""} saved={data.alertPhone} onSaved={text => { setNotice(text); reloadHandoffs(); }} />
-      </div>}
-    </div>
-  </section>;
+  return <SettingsCard icon={BellRing} title="Avisos para você" description="Como você fica sabendo que um paciente precisa de atenção.">
+    {loading && !data && <p role="status" className="text-sm">Carregando configurações de aviso…</p>}
+    {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-danger-700"><p>{error}</p><Button variant="secondary" onClick={() => void refresh().catch(() => {})}>Tentar novamente</Button></div>}
+    {data && <>
+      <AlertPhone key={data.alertPhone ?? ""} saved={data.alertPhone} onSaved={saved} />
+      <PauseToggle enabled={data.pauseEnabled} onSaved={saved} />
+      {data.pauseEnabled && <ResumeHours key={data.resumeHours} saved={data.resumeHours} onSaved={() => saved("Prazo de retomada atualizado.")} />}
+    </>}
+    <p role="status" className="text-sm text-success-700 empty:hidden">{notice}</p>
+  </SettingsCard>;
 }
 
 function PauseToggle({ enabled, onSaved }: { enabled: boolean; onSaved: (notice: string) => void }) {
@@ -41,20 +42,12 @@ function PauseToggle({ enabled, onSaved }: { enabled: boolean; onSaved: (notice:
     } catch (cause) { setError(problem(cause)); }
     finally { setBusy(false); }
   }
-  return <AppCard className="block">
-    <section className="grid gap-4" aria-label="Pausa após encaminhar">
-      <div><h2 className="text-lg font-bold text-navy-900">Pausa após encaminhar</h2>
-        <p className="mt-1 text-sm text-ink-soft">{enabled
-          ? "Ligada: ao encaminhar um paciente para você, a assistente para de responder só essa conversa até a retomada automática."
-          : "Desligada: ao encaminhar, você recebe o aviso, mas a assistente continua respondendo o paciente normalmente."}</p>
-        <p className="mt-1 text-sm text-ink-soft">Quando você responder pelo celular, a assistente aguardará 10 minutos após sua última mensagem, mesmo com esta opção desligada.</p>
-      </div>
-      <p role="alert" className="text-sm text-danger-700 empty:hidden">{error}</p>
-      <Button className="justify-self-start" type="button" variant={enabled ? "secondary" : "default"} disabled={busy} onClick={() => void toggle()}>
-        {busy ? "Salvando…" : enabled ? "Desligar pausa" : "Ligar pausa"}
-      </Button>
-    </section>
-  </AppCard>;
+  return <div className="grid gap-2">
+    <SwitchRow label="Pausar após encaminhar" checked={enabled} disabled={busy} onChange={() => void toggle()}
+      description={enabled ? "A assistente para de responder o paciente encaminhado." : "Você recebe o aviso e a assistente continua respondendo."}
+      hint="Vale só para a conversa encaminhada e muda na hora. Se você responder pelo celular, a assistente espera 10 minutos após sua última mensagem, mesmo com esta opção desligada." />
+    <p role="alert" className="text-sm text-danger-700 empty:hidden">{error}</p>
+  </div>;
 }
 
 function ResumeHours({ saved, onSaved }: { saved: number; onSaved: () => void }) {
@@ -71,17 +64,13 @@ function ResumeHours({ saved, onSaved }: { saved: number; onSaved: () => void })
     } catch (cause) { setError(problem(cause)); }
     finally { setBusy(false); }
   }
-  return <AppCard className="block">
-    <form onSubmit={submit} className="grid gap-4" aria-label="Retomada automática">
-      <div><h2 className="text-lg font-bold text-navy-900">Retomada automática</h2>
-        <p className="mt-1 text-sm text-ink-soft">Cada mensagem sua ou do paciente reinicia o prazo. Quando ele termina, a assistente volta a responder na próxima mensagem do paciente.</p>
-      </div>
-      <Field label="Horas sem mensagens" description="De 1 a 720 horas. O novo prazo também vale para as conversas pausadas agora." error={error || undefined}>
-        {props => <Input {...props} type="number" inputMode="numeric" required min={1} max={720} step={1} disabled={busy} value={hours} onChange={event => setHours(event.target.value)} />}
-      </Field>
-      <Button className="justify-self-start" type="submit" disabled={busy || saved === Number(hours)}>{busy ? "Salvando…" : "Salvar prazo"}</Button>
-    </form>
-  </AppCard>;
+  return <form onSubmit={submit} aria-label="Retomada automática">
+    <Field label="Horas sem mensagens" error={error || undefined} description="Depois desse tempo, a assistente volta a responder."
+      hint="De 1 a 720 horas. Cada mensagem sua ou do paciente reinicia a contagem. O novo prazo também vale para as conversas pausadas agora.">
+      {props => <div className="flex gap-2"><Input {...props} type="number" inputMode="numeric" required min={1} max={720} step={1} disabled={busy} value={hours} onChange={event => setHours(event.target.value)} />
+        <Button className="min-h-12" type="submit" disabled={busy || saved === Number(hours)}>{busy ? "Salvando…" : "Salvar prazo"}</Button></div>}
+    </Field>
+  </form>;
 }
 
 function AlertPhone({ saved, onSaved }: { saved: string | null; onSaved: (notice: string) => void }) {
@@ -102,13 +91,12 @@ function AlertPhone({ saved, onSaved }: { saved: string | null; onSaved: (notice
     if (digits.length < 10) { setError("Informe o DDD e o número, por exemplo (11) 98765-4321."); return; }
     void save(phone);
   }
-  return <AppCard className="block">
-    <form onSubmit={submit} className="grid gap-4" aria-label="Aviso no seu WhatsApp">
-      <div><h2 className="text-lg font-bold text-navy-900">Aviso no seu WhatsApp</h2><p className="mt-1 text-sm text-ink-soft">Para receber encaminhamentos e avisos de suspensão, informe o seu número pessoal, diferente do que atende os pacientes.</p></div>
-      <Field label="Seu número com DDD" error={error || undefined} description="O aviso de encaminhamento leva o nome, o final do número e um assunto geral, sem detalhes clínicos.">
-        {props => <Input {...props} type="tel" inputMode="tel" autoComplete="off" maxLength={30} placeholder="(11) 98765-4321" value={phone} onChange={event => setPhone(event.target.value)} />}
-      </Field>
-      <div className="flex flex-wrap gap-2"><Button type="submit" disabled={busy || (saved !== null && phone === formatPhone(saved))}>{busy ? "Salvando…" : "Salvar número"}</Button>{saved && <Button type="button" variant="ghost" disabled={busy} onClick={() => void save("")}>Parar avisos no WhatsApp</Button>}</div>
-    </form>
-  </AppCard>;
+  return <form onSubmit={submit} className="grid gap-2" aria-label="Aviso no seu WhatsApp">
+    <Field label="Seu número pessoal" error={error || undefined} description="Precisa ser diferente do número que atende os pacientes."
+      hint="Recebe os avisos de encaminhamento e de suspensão. A mensagem leva o nome, o final do número e um assunto geral, sem detalhes clínicos. A assistente não responde este número.">
+      {props => <div className="flex gap-2"><Input {...props} type="tel" inputMode="tel" autoComplete="off" maxLength={30} placeholder="(11) 98765-4321" value={phone} onChange={event => setPhone(event.target.value)} />
+        <Button className="min-h-12" type="submit" disabled={busy || (saved !== null && phone === formatPhone(saved))}>{busy ? "Salvando…" : "Salvar número"}</Button></div>}
+    </Field>
+    {saved && <Button className="justify-self-start" variant="ghost" size="sm" disabled={busy} onClick={() => void save("")}>Parar avisos no WhatsApp</Button>}
+  </form>;
 }

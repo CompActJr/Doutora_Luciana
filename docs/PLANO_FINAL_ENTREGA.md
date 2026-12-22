@@ -1,5 +1,28 @@
 # Plano final: o que falta fazer, testar e entregar
 
+## Integrações reorganizada em 19/12/2026
+
+Versão `integracoes-20261219-155830` publicada em homologação nos acessos principal, Gustavo, Letícia, Jonas e Luciana. Sem migration. Reversão pelas imagens `before-integracoes-20261219-155830` de API e frontend.
+Passaram tipagem, lint, 5 testes de estado do WhatsApp, 52 de automação e 10 verificações de navegador com serviços fictícios. QR Code real gerado em uma instância descartável da Evolution local, sem leitura por celular.
+Na homologação, a tela abriu sem erros no acesso principal e nos três testadores, e o WhatsApp de final 4074 seguiu conectado. Faltam o pareamento por celular pelo painel e um salvamento real das regras.
+
+## Resposta sobre horário específico em 18/12/2026
+
+Alteração local compartilhada pelo simulador e WhatsApp. Ao consultar uma
+hora específica, a assistente verifica o dia, a duração e o expediente e
+sugere a vaga livre mais próxima do mesmo dia, mesmo se já apareceu na lista.
+Sem vaga, pergunta por outro dia. A consulta de disponibilidade não cria
+proposta de escrita. O exemplo de sexta às 17h30 com término às 18h e vaga
+às 16h30 passou no teste unitário. Passaram 12 testes de política, 52 da
+suíte de automação com serviços externos simulados e TypeScript sem emissão.
+Em 19/12/2026, a versão `hora-20261218-1453` (imagem `d5ecba8b8a4f`)
+entrou nas quatro APIs de homologação. Saúde, login, identidade, Início,
+Agenda e Simulador conferidos nos quatro acessos. Na conta principal, após
+consultar a tarde de 08/01/2027, a pergunta “Po meu nao tem as 17 e 30?”
+recebeu a explicação sobre duração e fechamento às 18h e a sugestão das
+16h30. Sem proposta de gravação ou encaminhamento. Conversa de teste apagada.
+O teste foi no simulador com IA, sem envio pelo WhatsApp.
+
 ## Homologação em 18/12/2026
 
 Versão `sem-1797612330696` publicada nos quatro ambientes. Imagens da API

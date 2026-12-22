@@ -14,7 +14,7 @@ import { guardMessage, asksHandoffStatus, handoffReason, handoffText, respond } 
 import { snapshotFromJson } from "../content/versions.js";
 import { profileName, alreadyForwarded, openHandoff, pauseForDoctor, pauseMatches, phoneKey, touchPaused } from "../handoffs/service.js";
 import { createGoogleCalendarProvider } from "../calendar/google.js";
-import { emptyPolicy, schedulingPolicySchema } from "./policy.js";
+import { emptyPolicy, schedulingPolicySchema, testNumbers } from "./policy.js";
 import { consultationQuestion, alternateBooking, repeatedConfirmation, calendarGreeting, informationOnly, pendingSchema, type CalendarDecision, createScheduling, digest, patientKey, whatsappOwner } from "./scheduling.js";
 import { isAllowedNumber, mediaReplies } from "./routes.js";
 import { parseContent } from "../content/validation.js";
@@ -35,7 +35,7 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
     if(!s?.enabled)return false;
     const rules=schedulingPolicySchema.safeParse(s.policy);
     return rules.success && !rules.data.ignoredNumbers?.some(n=>phoneKey(n)===phoneKey(from))
-      && (rules.data.audience==="all" || isAllowedNumber(env.WHATSAPP_TEST_ALLOWED_NUMBERS,from));
+      && (rules.data.audience==="all" || isAllowedNumber(testNumbers(rules.data,env.WHATSAPP_TEST_ALLOWED_NUMBERS).join(","),from));
   }
   async function pendingEcho(sessionKey:string) {
     return Boolean(await database.automationMessage.findFirst({where:{sessionKey,state:"echo",expiresAt:{gt:new Date()}},select:{id:true}}));
@@ -299,8 +299,9 @@ export async function registerRuntimeRoutes(app:FastifyInstance,services:AuthSer
   });
 }
 
-export async function registerAutomationSettingsRoutes(app:FastifyInstance,{database,currentUser}:{database:AuthServices["database"];currentUser:(r:FastifyRequest)=>Promise<unknown>}) {
-  app.get("/api/v1/automation-settings",async request=>{await currentUser(request);const s=await database.automationSettings.findUnique({where:{id:"clinic"}});return s?{revision:s.revision,enabled:s.enabled,schedulingEnabled:s.schedulingEnabled,policy:s.policy}:{revision:0,enabled:false,schedulingEnabled:false,policy:emptyPolicy};});
+export async function registerAutomationSettingsRoutes(app:FastifyInstance,{database,env,currentUser}:{database:AuthServices["database"];env:AuthServices["env"];currentUser:(r:FastifyRequest)=>Promise<unknown>}) {
+  const visible=(policy:Prisma.JsonValue)=>({...policy as object,testNumbers:testNumbers(policy,env.WHATSAPP_TEST_ALLOWED_NUMBERS)});
+  app.get("/api/v1/automation-settings",async request=>{await currentUser(request);const s=await database.automationSettings.findUnique({where:{id:"clinic"}});return s?{revision:s.revision,enabled:s.enabled,schedulingEnabled:s.schedulingEnabled,policy:visible(s.policy)}:{revision:0,enabled:false,schedulingEnabled:false,policy:visible(emptyPolicy)};});
   app.put("/api/v1/automation-settings",async(request,reply)=>{
     await currentUser(request);
     const parsed=z.strictObject({revision:z.number().int().min(0),enabled:z.boolean(),schedulingEnabled:z.boolean(),policy:schedulingPolicySchema}).safeParse(request.body);
@@ -318,7 +319,7 @@ export async function registerAutomationSettingsRoutes(app:FastifyInstance,{data
         await tx.automationSession.deleteMany({where:{key:{in:ignored}}});
       }
       if(!i.enabled){await tx.automationMessage.updateMany({where:{state:{in:["queued","echo","limited","planned","executed","ready"]}},data:{state:"ignored",payload:{}}});await tx.automationSession.deleteMany();}
-      return {revision:s.revision,enabled:s.enabled,schedulingEnabled:s.schedulingEnabled,policy:s.policy};
+      return {revision:s.revision,enabled:s.enabled,schedulingEnabled:s.schedulingEnabled,policy:visible(s.policy)};
     });
   });
 }

@@ -1,5 +1,13 @@
 # AGENTS.md — Painel da Dra. Luciana
 
+## Integrações reorganizada em 19/12/2026
+
+A pedido do usuário, a tela tem três blocos: **Quem a assistente atende**, **Avisos para você** e **Agenda e horários**, com explicação por `InfoHint` em cada opção. Reutilizar `SettingsCard`, `SwitchRow`, `NumberList` e `Field` com `hint`.
+
+- Números de teste são cadastrados no painel (`policy.testNumbers`, até 20, sem migration). A lista salva, mesmo vazia, substitui `WHATSAPP_TEST_ALLOWED_NUMBERS`, que só vale até o primeiro salvamento. O número pessoal dos avisos nunca recebe respostas.
+- O WhatsApp conecta e desconecta pelo painel: `POST /api/v1/whatsapp/connect` devolve o QR Code em curso e `POST /api/v1/whatsapp/disconnect` encerra a sessão. A instância e o webhook continuam sendo criados na implantação e são preservados. Nunca devolver código bruto, chave ou URL da Evolution. Ambientes sem Evolution mostram o botão desabilitado.
+- Reverter a API para versão anterior depois de salvar números exige remover `testNumbers` da política, pois a versão antiga rejeita o campo e para de responder.
+
 ## Agenda e atendimento em 17/12/2026
 
 Correções locais para o relato de remarcação entre pacientes. A origem exata do incidente em homologação ainda precisa de auditoria. Antes de liberar, conferir os compromissos envolvidos e os vínculos com a titular. Não usar dados reais para reproduzir.
