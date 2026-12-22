@@ -10,11 +10,12 @@ import { lockCalendar, syncCalendarZone } from "../calendar/zone-sync.js";
 import { CalendarAuthError, publicAppointment, type GoogleCalendarProvider, type GoogleEvent } from "../calendar/google.js";
 import { appointmentState, appointmentStateKey, appointmentStatusPatch, readAppointmentStatus } from "../calendar/appointment-status.js";
 import { localToInstant } from "../calendar/time.js";
-import { datePlus, localDate, schedulingPolicySchema, slotsForDay } from "./policy.js";
+import { busy, datePlus, localDate, schedulingPolicySchema, siteOn, slotsForDay } from "./policy.js";
 
 type Database = ReturnType<typeof createDatabase>;
 export const calendarDecisionSchema = z.strictObject({
   action: z.enum(["none", "availability", "list", "book", "reschedule", "cancel", "confirm"]),
+  site: z.enum(["pelotas","cassino"]).nullish(), firstVisit: z.boolean().nullish(),
   week: z.enum(["current","next"]).nullable().optional(),
   period: z.enum(["morning","afternoon","evening"]).nullable().transform(v=>v??undefined).optional(),
   date: z.string(), start: z.string(), eventId: z.string(), name: z.string().max(80),
@@ -25,6 +26,7 @@ export type CalendarDecision = z.infer<typeof calendarDecisionSchema> & {
 export const pendingSchema = z.strictObject({
   action: z.enum(["book", "reschedule", "cancel", "confirm"]), eventId: z.string(), etag: z.string(),
   start: z.string(), name: z.string(), operationId: z.string(),
+  site: z.enum(["pelotas","cassino"]).optional(), durationMinutes: z.number().positive().optional(), firstVisit:z.boolean().optional(),
   revision: z.number(), generation: z.string(), calendarId: z.string(), policyRevision: z.number(), expiresAt: z.number(), proof: z.string().optional(),
 });
 export type PendingBooking = z.infer<typeof pendingSchema>;
@@ -65,7 +67,7 @@ export function alternateBooking(text:string, pending:PendingBooking|null, zone:
   const match=/^(?:s+|s+i+u*m+)[, ]+mas (?:s[oó] se for )?(?:[aà]s )?([01]?\d|2[0-3])(?:h|:([0-5]\d))[.!]?$/i.exec(text.trim());
   if (!match) return;
   const date=localDate(new Date(pending.start),zone);
-  return {action:"book",date,start:date+"T"+match[1].padStart(2,"0")+":"+(match[2]??"00"),eventId:"",name:pending.name};
+  return {action:"book",date,start:date+"T"+match[1].padStart(2,"0")+":"+(match[2]??"00"),eventId:"",name:pending.name,site:pending.site,firstVisit:pending.firstVisit};
 }
 
 export function repeatedConfirmation(text:string, last?:string) {
@@ -140,7 +142,7 @@ export function createScheduling(database: Database, env: Environment, google?: 
     return !!owner && fields?.[ownerField] === owner && !fields[simulation ? "draPatientKey" : "draSimulatorKey"]; }
   function proposalProof(secret:string, owner:string, p:PendingBooking) {
     return patientKey(secret, JSON.stringify([ownerField, owner, p.operationId, p.action, p.eventId, p.etag,
-      p.start, p.name, p.revision, p.generation, p.calendarId, p.policyRevision, p.expiresAt]));
+      p.start, p.name, p.site, p.firstVisit, p.durationMinutes, p.revision, p.generation, p.calendarId, p.policyRevision, p.expiresAt]));
   }
   async function list(owner: string) {
     const { c, token, google } = await connected();
@@ -164,8 +166,17 @@ export function createScheduling(database: Database, env: Environment, google?: 
     const visible = shared ? events.filter((_,index)=>mentioned.length===1 && names[index]===mentioned[0]) : events;
     return { calendar, visibleVersions:visible.map(({id,etag})=>({id,etag})), ...(shared ? {verifiedIds:visible.map(e=>e.id)} : {}), today: localDate(new Date(), c.timeZone), timeZone: c.timeZone, appointments: visible.map(e => ({ id:e.id, start:e.start.dateTime, status:readAppointmentStatus(e).appointmentStatus })) };
   }
-  async function prepare(d: CalendarDecision, owner: string, operationId: string): Promise<{ text: string; pending?: PendingBooking; outcome?:"empty"|"missing" }> {
-    const {s,policy} = await settings();
+  // Se a titular trocar o dia do Cassino, não misturar cidades em datas já ocupadas.
+  function compatible(day:string, zone:string, events:GoogleEvent[], site:string|undefined, except?:string) {
+    return !events.some(e=>{
+      const other=e.extendedProperties?.private?.draSite;
+      return e.id!==except && (other==="pelotas" || other==="cassino") && other!==site &&
+        e.start.dateTime && localDate(new Date(e.start.dateTime),zone)===day && busy(e);
+    });
+  }
+  async function prepare(d: CalendarDecision, owner: string, operationId: string, originalDuration?:number): Promise<{ text: string; pending?: PendingBooking; outcome?:"empty"|"missing" }> {
+    const {s,policy:rules} = await settings();
+    const policy = {...rules, durationMinutes:originalDuration ?? (d.firstVisit ? rules.firstVisitMinutes : rules.durationMinutes)};
     const {c,token,google} = await connected();
     if (d.invalidReference) return {outcome:"missing",text:"Só posso alterar consultas vinculadas a esta conversa. A doutora pode conferir essa consulta."};
     if (d.privateQuery) return {text:"Para proteger a privacidade dos pacientes, só posso consultar seus próprios agendamentos. Quer saber os horários livres?"};
@@ -178,6 +189,16 @@ export function createScheduling(database: Database, env: Environment, google?: 
     if (d.action === "list") {
       const events = (await list(owner)).events.filter(verified);
       return {outcome:events.length?undefined:"empty",text: events.length ? events.map(e => `Consulta em ${label(e.start.dateTime!,c.timeZone)}.`).join("\n") : "Não encontrei uma consulta vinculada a esta conversa. Se você marcou por outro canal, a doutora pode conferir."};
+    }
+    let site = d.site ?? undefined;
+    const cassinoDays = ["aos domingos","às segundas-feiras","às terças-feiras","às quartas-feiras","às quintas-feiras","às sextas-feiras","aos sábados"];
+    const notice = () => site==="cassino" ? "No Cassino, a Dra. Luciana atende somente " + cassinoDays[policy.cassinoDay] + ". " : "";
+    const wrongDay = () => ({ outcome:"empty" as const, text: site === "cassino"
+      ? notice()+"Não há atendimento nessa data. Posso procurar a próxima vaga?"
+      : "Nesse dia o atendimento é só no Cassino. Quer que eu procure outra data em Pelotas?" });
+    if (d.action === "availability" || d.action === "book") {
+      if (!site) return {outcome:"missing",text:"Em qual cidade você quer agendar, Cassino ou Pelotas?"};
+      if (d.firstVisit == null && !originalDuration) return {outcome:"missing",text:notice()+"Você já é paciente da Dra. Luciana?"};
     }
     if (d.action === "availability") {
       const today = localDate(new Date(), c.timeZone);
@@ -193,23 +214,29 @@ export function createScheduling(database: Database, env: Environment, google?: 
       const events = await google.events(token,c.calendarId,localToInstant(first+"T00:00",c.timeZone).toISOString(),localToInstant(datePlus(end,1)+"T00:00",c.timeZone).toISOString());
       let repeated = false;
       for (let day = first; day <= end; day = datePlus(day,1)) {
+        if (siteOn(day,policy)!==site) { if(first===end) return wrongDay(); continue; }
+        if (!compatible(day,c.timeZone,events,site)) continue;
         const free = slotsForDay(day,c.timeZone,policy,events).map(v=>label(v,c.timeZone));
         if (exact) {
           const time = d.start.slice(-5);
           const times = free.map(v=>v.slice(-5));
-          return {text:timeReply(day,today,time,policy,times), outcome:times.includes(time) ? undefined : "empty"};
+          return {text:notice()+timeReply(day,today,time,policy,times), outcome:times.includes(time) ? undefined : "empty"};
         }
         const slots = free.filter(v => {
           const hour = Number(v.slice(-5,-3));
           return !d.period || (d.period==="morning" ? hour<12 : d.period==="afternoon" ? hour>=12 && hour<18 : hour>=18);
         });
         const fresh = slots.filter(v => !d.shown?.includes(v));
-        if (fresh.length) return { text: "Horários disponíveis:\n"+fresh.slice(0,3).join("\n")+"\nQual você prefere?" };
+        if (fresh.length===1 && site==="cassino") {
+          const [date,time]=fresh[0].split(", ");
+          return {text:notice()+"Tenho uma vaga em "+date+" às "+clock(time)+". Esse horário funciona para você?"};
+        }
+        if (fresh.length) return { text: notice()+"Horários disponíveis:\n"+fresh.slice(0,3).join("\n")+(fresh.length===1?"\nEsse horário funciona para você?":"\nQual você prefere?") };
         if (slots.length) repeated = true;
       }
       const when = first===end ? dayLabel(first,today) : "nesse período";
       const turn = d.period ? {morning:" de manhã",afternoon:" à tarde",evening:" à noite"}[d.period] : "";
-      return { outcome:"empty", text: `Não tenho ${repeated ? "outros " : ""}horários livres ${when}${turn}. Quer que eu procure em outro período?` };
+      return { outcome:"empty", text: notice()+`Não tenho ${repeated ? "outros " : ""}horários livres ${when}${turn}. Quer que eu procure em outro período?` };
     }
     if (!["book","reschedule","cancel","confirm"].includes(d.action)) return {text:"Qual operação deseja realizar?"};
     let source: GoogleEvent | undefined;
@@ -223,8 +250,18 @@ export function createScheduling(database: Database, env: Environment, google?: 
       if (!verified(source) || !owned(source,owner) || !publicAppointment(source).editable || source.status === "cancelled" || ["cancelled","no_show"].includes(readAppointmentStatus(source).appointmentStatus??"") || Date.parse(source.start.dateTime!) <= Date.now()) throw new AccessError(409,"Não foi possível alterar esta consulta automaticamente. A doutora precisa conferir.");
       if (["cancel","reschedule"].includes(d.action) && Date.parse(source.start.dateTime!) - Date.now() < policy.cancellationNoticeHours*3600000) throw new NoticeExpired(policy.cancellationNoticeHours);
     }
+    if (source && d.action==="reschedule") {
+      const previous = source.extendedProperties?.private?.draSite;
+      if (previous==="cassino" || previous==="pelotas") {
+        if (site && site!==previous) return {outcome:"missing",text:"Para mudar a cidade da consulta, a doutora precisa conferir a alteração."};
+        site=previous;
+      }
+      if (!site) return {outcome:"missing",text:"Em qual cidade será a consulta que deseja remarcar, Pelotas ou Cassino?"};
+      policy.durationMinutes=(Date.parse(source.end.dateTime!)-Date.parse(source.start.dateTime!))/60000;
+      if (!(policy.durationMinutes>0)) throw new AccessError(409,"A doutora precisa conferir a duração da consulta.");
+    }
     if(["book","reschedule"].includes(d.action)&&!d.start){
-      return prepare({...d,action:"availability"},owner,operationId);
+      return prepare({...d,site,action:"availability"},owner,operationId,policy.durationMinutes);
     }
     if (["book","reschedule"].includes(d.action) &&
         (!z.iso.date().safeParse(d.start.slice(0,10)).success || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(d.start)))
@@ -233,23 +270,26 @@ export function createScheduling(database: Database, env: Environment, google?: 
     if (["book","reschedule"].includes(d.action)) {
 
       const date = localDate(new Date(start),c.timeZone);
+      if (siteOn(date,policy)!==site) return wrongDay();
       const events = await google.events(token,c.calendarId,localToInstant(`${date}T00:00`,c.timeZone).toISOString(),localToInstant(`${datePlus(date,1)}T00:00`,c.timeZone).toISOString());
+      if (!compatible(date,c.timeZone,events,site,source?.id)) return {outcome:"empty",text:"Essa data não está disponível para essa cidade. Quer procurar outro dia?"};
       const now = new Date();
       const free = slotsForDay(date,c.timeZone,policy,events,now,source?.id);
       if (!free.includes(start)) {
         const times = free.filter(v=>!source || Date.parse(v)!==Date.parse(source.start.dateTime!)).map(v=>label(v,c.timeZone).slice(-5));
-        throw new AccessError(409,timeReply(date,localDate(now,c.timeZone),d.start.slice(-5),policy,times));
+        throw new AccessError(409,notice()+timeReply(date,localDate(now,c.timeZone),d.start.slice(-5),policy,times));
       }
       if (d.action === "book" && bookingUrl.test(d.name)) return {text:"Informe apenas o nome para a consulta."};
-      if (d.action === "book" && d.name.trim().length < 2) return {text:"Qual é o seu nome para marcar a consulta?"};
+      if (d.action === "book" && d.name.trim().length < 2) return {text:notice()+"Qual é o seu nome para marcar a consulta?"};
     }
     const action = d.action as PendingBooking["action"];
-    const pending: PendingBooking = {action,eventId:source?.id??"",etag:source?.etag??"",start,name:d.name.trim(),operationId,revision:c.revision,generation:c.generation,calendarId:c.calendarId,policyRevision:s.revision,expiresAt:Date.now()+10*60000};
+    const pending: PendingBooking = {action,...(action==="book" || action==="reschedule" ? {site,durationMinutes:policy.durationMinutes,firstVisit:d.firstVisit??undefined} : {}),eventId:source?.id??"",etag:source?.etag??"",start,name:d.name.trim(),operationId,revision:c.revision,generation:c.generation,calendarId:c.calendarId,policyRevision:s.revision,expiresAt:Date.now()+10*60000};
     pending.proof = proposalProof(s.identitySecret,owner,pending);
+    const place = site==="cassino" ? "no Cassino" : "em Pelotas";
     if (action === "cancel") return {text: "Você confirma que deseja cancelar a consulta de " + label(start,c.timeZone) + "?", pending};
-    if (action === "reschedule") return {text: "Você confirma que deseja remarcar a consulta de " + label(source!.start.dateTime!,c.timeZone) + " para " + label(start,c.timeZone) + "?", pending};
+    if (action === "reschedule") return {text: "Você confirma que deseja remarcar a consulta de " + label(source!.start.dateTime!,c.timeZone) + " para " + label(start,c.timeZone) + " " + place + "?", pending};
     const verb = {book:"agendar uma consulta",confirm:"confirmar sua presença"}[action];
-    return {text:`Você confirma que deseja ${verb} para ${label(start,c.timeZone)}${action === "book" ? `, com duração de ${policy.durationMinutes} minutos, em nome de ${pending.name}` : ""}?`,pending};
+    return {text:(action==="book"?notice():"")+`Você confirma que deseja ${verb} para ${label(start,c.timeZone)}${action === "book" ? `, com duração de ${policy.durationMinutes} minutos, ${place}, em nome de ${pending.name}` : ""}?`,pending};
   }
   async function commit(raw: unknown, owner: string, beforeWrite?: (tx: Prisma.TransactionClient) => Promise<void>) {
     const p = pendingSchema.parse(raw);
@@ -259,14 +299,15 @@ export function createScheduling(database: Database, env: Environment, google?: 
       // Mesmo bloqueio das alterações manuais e da seleção/OAuth da agenda.
       await lockCalendar(tx);
       if(p.expiresAt<Date.now())throw new AccessError(409,"A confirmação expirou. Consulte os horários novamente.");
-      const {s,policy} = await settings();
+      const {s,policy:rules} = await settings();
+      const policy = {...rules,durationMinutes:p.durationMinutes??rules.durationMinutes};
       if (!owner || p.proof !== proposalProof(s.identitySecret,owner,p))
         throw new AccessError(409,"Esta proposta não é válida para esta conversa. Solicite uma nova proposta.");
       const c = await tx.calendarConnection.findUnique({where:{id:"clinic"}});
       if (!c?.calendarId || c.needsReconnect || c.revision !== p.revision || c.generation !== p.generation || c.calendarId !== p.calendarId || s.revision !== p.policyRevision) throw new AccessError(409,"A agenda ou suas regras mudaram. Consulte os horários novamente.");
       await beforeWrite?.(tx);
       const start = new Date(p.start), end = new Date(start.getTime()+policy.durationMinutes*60000);
-      const body = {start:{dateTime:start.toISOString(),timeZone:c.timeZone},end:{dateTime:end.toISOString(),timeZone:c.timeZone}};
+      const body = {location:p.site==="cassino"?"Cassino, Rio Grande - RS":"Pelotas - RS",start:{dateTime:start.toISOString(),timeZone:c.timeZone},end:{dateTime:end.toISOString(),timeZone:c.timeZone}};
       const op = digest(`${owner}:${p.operationId}`);
       let source: GoogleEvent | undefined;
       const id = p.action === "book" ? digest(`${c.generation}:${c.calendarId}:bot:${op}`) : p.eventId;
@@ -278,19 +319,20 @@ export function createScheduling(database: Database, env: Environment, google?: 
       if (p.action !== "book" && (!source || !owned(source,owner) || source.etag !== p.etag || !publicAppointment(source).editable || source.status === "cancelled" || ["cancelled","no_show"].includes(readAppointmentStatus(source).appointmentStatus??""))) throw new AccessError(409,"A consulta mudou. Consulte novamente antes de confirmar.");
       if (["book","reschedule"].includes(p.action)) {
         const date=localDate(start,c.timeZone);
+        if (siteOn(date,policy)!==p.site) throw new AccessError(409,"Confira a cidade e a data antes de agendar.");
         const events=await google.events(token,c.calendarId,localToInstant(`${date}T00:00`,c.timeZone).toISOString(),localToInstant(`${datePlus(date,1)}T00:00`,c.timeZone).toISOString());
-        if(!slotsForDay(date,c.timeZone,policy,events,new Date(),source?.id).includes(p.start)) throw new AccessError(409,"O horário foi ocupado ou deixou de estar disponível. Escolha outro horário.");
+        if(!compatible(date,c.timeZone,events,p.site,source?.id) || !slotsForDay(date,c.timeZone,policy,events,new Date(),source?.id).includes(p.start)) throw new AccessError(409,"O horário foi ocupado ou deixou de estar disponível. Escolha outro horário.");
       }
       if (source && Date.parse(source.start.dateTime!) <= Date.now()) throw new AccessError(409,"A consulta já começou. A doutora precisa conferir.");
       if (source && ["cancel","reschedule"].includes(p.action) && Date.parse(source.start.dateTime!)-Date.now()<policy.cancellationNoticeHours*3600000) throw new NoticeExpired(policy.cancellationNoticeHours);
       await beforeWrite?.(tx);
       try {
       if(p.action === "book") {
-        await google.insert(token,c.calendarId,{...body,id,summary:`Consulta - ${p.name}`.slice(0,120),description:"Agendada pela assistente do painel.",extendedProperties:{private:{[ownerField]:owner,draLastOperation:op,[appointmentStateKey]:appointmentState(id,"waiting",body)}}});
+        await google.insert(token,c.calendarId,{...body,id,summary:`Consulta - ${p.name}`.slice(0,120),description:"Agendada pela assistente do painel.",extendedProperties:{private:{[ownerField]:owner,draSite:p.site!,draLastOperation:op,[appointmentStateKey]:appointmentState(id,"waiting",body)}}});
       } else {
         const status = p.action === "cancel" ? "cancelled" : p.action === "confirm" ? "confirmed" : "waiting";
         const patch=appointmentStatusPatch(source!,status,p.action === "reschedule" ? body : undefined);
-        await google.update(token,c.calendarId,id,p.etag,{...(p.action === "reschedule" ? body : {}),...patch,extendedProperties:{private:{...patch.extendedProperties?.private,draLastOperation:op}}});
+        await google.update(token,c.calendarId,id,p.etag,{...(p.action === "reschedule" ? body : {}),...patch,extendedProperties:{private:{...patch.extendedProperties?.private,...(p.site?{draSite:p.site}:{}),draLastOperation:op}}});
       }
       } catch(error) {
         // Após timeout, uma leitura pelo ID determinístico pode comprovar a escrita.

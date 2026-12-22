@@ -97,7 +97,16 @@ export function coordinator(database:Database,scheduling:ReturnType<typeof creat
       }else if(!await matches(ctx))stale();
       else try{
         if(key.phase==="commit"){
-          ctx.result.text=await scheduling.commit(ctx.pending,sessionKey,check);
+          const booking = ctx.pending;
+          const notify = booking?.site==="cassino" && (booking.action==="book" || booking.action==="reschedule");
+          const recipient = notify ? await tx.handoffAlert.findUnique({where:{id:"clinic"}}) : null;
+          if (notify && !recipient) throw new AccessError(409,"Não consegui concluir a reserva no Cassino. Por favor, fale diretamente com a Dra. Luciana.");
+          ctx.result.text=await scheduling.commit(booking,sessionKey,check);
+          if (notify && recipient) {
+            const calendar = await tx.calendarConnection.findUniqueOrThrow({where:{id:"clinic"}});
+            const when = new Intl.DateTimeFormat("pt-BR",{timeZone:calendar.timeZone,dateStyle:"short",timeStyle:"short"}).format(new Date(booking.start));
+            ctx.result.alert={id:key.commandId,number:recipient.phone,text:"Cassino • Consulta " + (booking.action==="book"?"agendada":"remarcada") + " para " + when + " (" + booking.durationMinutes + " min). Confira na agenda."};
+          }
           ctx.pending=null;
         }else{
           const proposal=await scheduling.prepare(ctx.decision!,sessionKey,key.runId);

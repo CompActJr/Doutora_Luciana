@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { emptyPolicy, schedulingPolicySchema, slotsForDay } from "../src/modules/automation/policy.js";
+import { emptyPolicy, schedulingPolicySchema, slotsForDay, siteOn, visitInstructions } from "../src/modules/automation/policy.js";
 import { refineDecision } from "../src/modules/automation/classifier.js";
 import { whatsappOwner, negative, affirmative, informationOnly, patientKey, timeReply } from "../src/modules/automation/scheduling.js";
 
@@ -118,4 +118,27 @@ test("Confirmação de presença ambígua não cancela uma consulta",async()=>{
     const text="por mim ta confirmado sim";
     assert.equal(await proposalReply({model:"mock",async generate(){return JSON.stringify({intent,unconditional:true,evidence:text})}},pending,text),"unclear");
   }
+});
+
+test("agenda antiga recebe padrão semanal e o contexto usa a alteração do painel sem telefones",()=>{
+  const old=schedulingPolicySchema.parse({...emptyPolicy,cassinoDay:undefined,firstVisitMinutes:undefined});
+  assert.equal(old.firstVisitMinutes,90);
+  for(const date of ["2026-12-23","2026-12-30","2027-01-06"]) assert.equal(siteOn(date,old),"cassino");
+  const custom={...old,cassinoDay:4,firstVisitMinutes:105,testNumbers:["5511999999999"]};
+  assert.equal(siteOn("2026-12-23",custom),"pelotas");
+  assert.equal(siteOn("2026-12-24",custom),"cassino");
+  assert.match(visitInstructions(custom),/105 minutos.*quinta-feira/);
+  assert.doesNotMatch(visitInstructions(custom),/5511999999999/);
+  for(const invalid of [{cassinoDay:7},{firstVisitMinutes:0},{firstVisitMinutes:241},{firstVisitMinutes:18.5}])
+    assert.equal(schedulingPolicySchema.safeParse({...old,...invalid}).success,false);
+});
+
+test("Cassino quinzenal reserva o dia inteiro sem deslocar o ciclo em feriados",()=>{
+  const policy=schedulingPolicySchema.parse({...emptyPolicy,cassinoAnchor:"2026-12-23",daysOff:["2027-01-06"]});
+  for(const day of ["2026-12-23","2027-01-06","2027-01-20"])assert.equal(siteOn(day,policy),"cassino");
+  for(const day of ["2026-12-24","2026-12-30","2027-01-13"])assert.equal(siteOn(day,policy),"pelotas");
+  assert.deepEqual(slotsForDay("2027-01-06","America/Sao_Paulo",policy,[],new Date("2026-12-22T12:00Z")),[]);
+  assert.equal(schedulingPolicySchema.safeParse({...policy,cassinoDay:4}).success,false);
+  assert.equal(siteOn("2026-12-30",{...policy,cassinoAnchor:"2026-12-30"}),"cassino");
+  assert.equal(siteOn("2026-12-30",{...policy,cassinoAnchor:undefined}),"cassino");
 });

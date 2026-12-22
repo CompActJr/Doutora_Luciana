@@ -171,7 +171,7 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
               pending=null;
               if(s.schedulingEnabled && !informationOnly(text)){
                 const current=await scheduling.context(job.sessionKey,text).catch(()=>null);
-                const context=current ? {today:current.today,timeZone:current.timeZone,appointments:current.appointments} : {today:"",timeZone:"",appointments:[]};
+                const context=current ? {today:current.today,timeZone:current.timeZone,appointments:current.appointments,policy:s.policy} : {today:"",timeZone:"",appointments:[]};
                 if(current)calendar=current.calendar;
                 stage="classification";
                 const selected=alternateBooking(text,previous,context.timeZone) ?? await classifyCalendar(provider,snapshot,[...history,{role:"user",content:text}],context);
@@ -187,7 +187,7 @@ export function createAutomationRuntime({database,env,aiProvider,calendarProvide
               }
               if(!decision){
                 stage="reply";
-                const answer=await respond(snapshot,[...history,{role:"user",content:text}],"openai",provider);
+                const answer=await respond(snapshot,[...history,{role:"user",content:text}],"openai",provider,s.policy);
                 reason=answer.handoff?.reason;
                 if (bookingUrl.test(answer.content) && !reason) {
                   greeting=calendarGreeting(snapshot.assistant.introduction,history);
@@ -300,7 +300,7 @@ export async function registerRuntimeRoutes(app:FastifyInstance,services:AuthSer
 }
 
 export async function registerAutomationSettingsRoutes(app:FastifyInstance,{database,env,currentUser}:{database:AuthServices["database"];env:AuthServices["env"];currentUser:(r:FastifyRequest)=>Promise<unknown>}) {
-  const visible=(policy:Prisma.JsonValue)=>({...policy as object,testNumbers:testNumbers(policy,env.WHATSAPP_TEST_ALLOWED_NUMBERS)});
+  const visible=(policy:Prisma.JsonValue)=>({firstVisitMinutes:emptyPolicy.firstVisitMinutes,cassinoDay:emptyPolicy.cassinoDay,...policy as object,testNumbers:testNumbers(policy,env.WHATSAPP_TEST_ALLOWED_NUMBERS)});
   app.get("/api/v1/automation-settings",async request=>{await currentUser(request);const s=await database.automationSettings.findUnique({where:{id:"clinic"}});return s?{revision:s.revision,enabled:s.enabled,schedulingEnabled:s.schedulingEnabled,policy:visible(s.policy)}:{revision:0,enabled:false,schedulingEnabled:false,policy:visible(emptyPolicy)};});
   app.put("/api/v1/automation-settings",async(request,reply)=>{
     await currentUser(request);

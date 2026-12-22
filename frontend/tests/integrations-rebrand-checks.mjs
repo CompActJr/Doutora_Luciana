@@ -93,24 +93,30 @@ export async function runIntegrationsRebrandChecks({ page, root, pass }) {
   await addNumber("Números de teste", "+55 (11) 98765-4321");
   await addNumber("Números de teste", "11 8765-4321");
   await page.getByRole("alert").filter({ hasText: "já está na lista" }).waitFor();
-  await page.getByLabel("Números de teste", { exact: true }).first().fill("");
-  await addNumber("Contatos ignorados", "21 91234-5678");
+  const testInput = page.getByLabel("Números de teste", { exact: true }).first();
+  await testInput.fill("11987654321");
+  assert.equal(await testInput.inputValue(), "(11) 98765-4321");
+  await testInput.fill("");
+  assert.equal(await page.getByLabel("Contatos ignorados", { exact: true }).count(), 0);
   await replies.click();
   await save.click(); await saved();
   await page.reload(); await replies.waitFor();
   assert.equal(await replies.isChecked(), true);
   assert.match(await testList.innerText(), /\(11\) 98765-4321/);
-  assert.match(await ignoredList.innerText(), /\(21\) 91234-5678/);
   await option("Todos").click();
   await page.getByText("Com as respostas ligadas, a assistente atende pacientes reais.", { exact: true }).waitFor();
+  assert.equal(await testList.count(), 0);
+  await addNumber("Contatos ignorados", "21912345678");
   await save.click(); await saved();
   await page.reload(); await replies.waitFor();
   assert.equal(await option("Todos").getAttribute("aria-checked"), "true");
+  assert.match(await ignoredList.innerText(), /\(21\) 91234-5678/);
   await replies.click(); await option("Só números de teste").click();
+  assert.equal(await ignoredList.count(), 0);
   await page.getByRole("button", { name: "Remover (11) 98765-4321", exact: true }).click();
   await save.click(); await saved();
   assert.equal(await testList.count(), 0);
-  pass("Números de teste e ignorados são validados, salvos e removidos; modos de atendimento persistem");
+  pass("Números com máscara; teste só no modo teste e ignorados só em Todos; validados, salvos e removidos");
 
   // QR Code: provedor fictício, sem Evolution real.
   let linked = false, attempts = 0, logouts = 0, broken = false;

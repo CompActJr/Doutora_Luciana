@@ -13,23 +13,23 @@ export async function runHandoffChecks({ page, database, root, pass }) {
   await page.getByRole("heading", { name: "Avisos para você" }).waitFor();
   assert.equal(await page.locator('a[href="/conversas"]').count(),0);
   assert.equal(await banner.count(), 0);
-  const hours = page.getByRole("spinbutton", { name: "Horas sem mensagens" });
-  assert.equal(await hours.inputValue(), "24");
-  await hours.fill("12");
-  await page.getByRole("button", { name: "Salvar prazo" }).click();
+  const hours = page.getByRole("spinbutton", { name: "Voltar a responder após (minutos)" });
+  assert.equal(await hours.inputValue(), "1440");
+  await hours.fill("30");
+  await page.getByRole("button", { name: "Salvar", exact: true }).click();
   await page.getByText("Prazo de retomada atualizado.").first().waitFor();
   await page.reload();
-  assert.equal(await hours.inputValue(), "12");
+  assert.equal(await hours.inputValue(), "30");
   pass("Prazo de retomada salvo e mantido ao recarregar Integrações");
 
-  await page.getByRole("switch", { name: "Pausar após encaminhar" }).click();
-  await page.getByText("A assistente continua respondendo após encaminhar.").first().waitFor();
+  await page.getByRole("switch", { name: "Silenciar a assistente ao passar para você" }).click();
+  await page.getByText("A assistente vai continuar respondendo quem for passado para você.").first().waitFor();
   assert.equal(await hours.count(), 0, "sem pausa, o prazo de retomada fica oculto");
   assert.equal((await database.handoffSettings.findUniqueOrThrow({ where: { id: "clinic" } })).pauseEnabled, false);
   await page.reload();
-  await page.getByRole("switch", { name: "Pausar após encaminhar" }).click();
-  await page.getByText("A assistente volta a parar de responder após encaminhar.").first().waitFor();
-  assert.equal(await hours.inputValue(), "12");
+  await page.getByRole("switch", { name: "Silenciar a assistente ao passar para você" }).click();
+  await page.getByText("A assistente vai parar de responder quem for passado para você.").first().waitFor();
+  assert.equal(await hours.inputValue(), "30");
   pass("Pausa após encaminhar desligada e religada em Integrações");
 
   const form = page.getByRole("form", { name: "Aviso no seu WhatsApp" }), phone = page.getByLabel("Seu número pessoal", { exact: true });

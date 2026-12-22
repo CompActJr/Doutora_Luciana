@@ -131,9 +131,9 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
     assert.equal((await panel("PUT", "/alert", { phone: "98765" })).statusCode, 400);
     assert.deepEqual((await panel("PUT", "/alert", { phone: "(21) 91234-5678" })).json(), { alertPhone: "5521912345678" });
 
-    assert.equal((await panel("GET","")).json().resumeHours,24);
-    for (const hours of [0,1.5,721]) assert.equal((await panel("PUT","/resume",{hours})).statusCode,400);
-    assert.equal((await app.inject({method:"PUT",url:"/api/v1/handoffs/resume",headers:{origin},payload:{hours:5}})).statusCode,401);
+    assert.equal((await panel("GET","")).json().resumeMinutes,1440);
+    for (const body of [{minutes:0},{minutes:1.5},{minutes:43201},{hours:2}]) assert.equal((await panel("PUT","/resume",body)).statusCode,400);
+    assert.equal((await app.inject({method:"PUT",url:"/api/v1/handoffs/resume",headers:{origin},payload:{minutes:5}})).statusCode,401);
     const trigger="Quer marcar consulta e já informou nome, motivo e melhor período";
     for(let i=0;i<3;i++){
       next=aiReply("Descartar",trigger);
@@ -151,7 +151,7 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
     assert.equal(passed.alert.number, "5521912345678");
     assert.match(passed.alert.text, /Ana fictícia \(final 4321\)/);
     assert.ok(!passed.alert.text.includes(allowed) && !passed.alert.text.includes("Humano"), "aviso sem número completo nem motivo");
-    assert.deepEqual((await panel("GET","")).json(),{resumeHours:24,pauseEnabled:true,alertPhone:"5521912345678"});
+    assert.deepEqual((await panel("GET","")).json(),{resumeMinutes:1440,pauseEnabled:true,alertPhone:"5521912345678"});
     assert.doesNotMatch(passed.alert.text,/conversas|devolver/i);
     let items = await database.whatsappHandoff.findMany();
     assert.equal(items.length, 1); assert.equal(items[0].reason, "Humano"); assert.equal(items[0].alertSentAt, null);
@@ -184,16 +184,16 @@ test("WhatsApp de teste: só números liberados, só conteúdo Revisado da vers�
     assert.ok(opened.handoff);
     const id = opened.alert.id;
     await database.whatsappHandoff.update({where:{id},data:{createdAt:new Date(Date.now()-3*3600000)}});
-    assert.equal((await panel("PUT","/resume",{hours:2})).json().resumeHours,2);
+    assert.equal((await panel("PUT","/resume",{minutes:120})).json().resumeMinutes,120);
     assert.equal(await database.whatsappHandoff.count({where:{resumeAt:{gt:new Date()}}}),0);
-    assert.equal((await panel("PUT","/resume",{hours:36})).json().resumeHours,36);
+    assert.equal((await panel("PUT","/resume",{minutes:2190})).json().resumeMinutes,2190);
     assert.equal((await send(message)).json().text,"Voltei a responder.");
     const reopened = (await send({...message,text:"Quero falar com um humano"})).json();
     assert.notEqual(reopened.alert.id,id);
     const active = await database.whatsappHandoff.findFirstOrThrow();
-    assert.equal(+active.resumeAt - +active.createdAt,36*3600000);
+    assert.equal(+active.resumeAt - +active.createdAt,2190*60000);
     await database.whatsappHandoff.deleteMany();
-    await panel("PUT","/resume",{hours:24});
+    await panel("PUT","/resume",{minutes:1440});
 
     // Pausa desligada: o encaminhamento avisa a doutora e a assistente segue respondendo.
     await database.whatsappHandoff.create({ data: { phone: allowed, phoneKey: "551187654321", reason: "Humano" } });

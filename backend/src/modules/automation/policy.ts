@@ -9,6 +9,9 @@ export const schedulingPolicySchema = z.strictObject({
   // Cadastrados em Integrações. Ausente: vale a lista do servidor, até o primeiro salvamento.
   testNumbers: z.array(z.string().regex(/^\d{10,15}$/)).max(20).optional(),
   ignoredNumbers: z.array(z.string().regex(/^\d{10,15}$/)).max(200).optional(),
+  firstVisitMinutes: z.number().int().min(15).max(240).default(90),
+  cassinoAnchor: z.iso.date().optional(),
+  cassinoDay: z.number().int().min(0).max(6).default(3),
   durationMinutes: z.number().int().min(15).max(240),
   horizonDays: z.number().int().min(1).max(90),
   minimumNoticeMinutes: z.number().int().min(0).max(10080),
@@ -17,6 +20,8 @@ export const schedulingPolicySchema = z.strictObject({
   intervals: z.array(z.strictObject({ day: z.number().int().min(0).max(6), start: clock, end: clock })).max(21),
   daysOff: z.array(z.iso.date()).max(366),
 }).superRefine((p, ctx) => {
+  if (p.cassinoAnchor && new Date(p.cassinoAnchor).getUTCDay() !== p.cassinoDay)
+    ctx.addIssue({code:"custom",message:"A data de referência precisa coincidir com o dia do Cassino.",path:["cassinoAnchor"]});
   for (let i = 0; i < p.intervals.length; i++) {
     const a = p.intervals[i];
     if (a.start >= a.end) ctx.addIssue({ code: "custom", message: "Período inválido", path: ["intervals", i] });
@@ -30,7 +35,22 @@ export function testNumbers(policy: unknown, fallback?: string) {
 }
 export type SchedulingPolicy = z.infer<typeof schedulingPolicySchema>;
 // Configuração inicial fornecida pelo usuário em 15/12/2026; editável pela doutora.
-export const emptyPolicy: SchedulingPolicy = { durationMinutes: 60, horizonDays: 30, minimumNoticeMinutes: 480, cancellationNoticeHours: 24, workingDays:[1,2,3,4,5], intervals: [{day:1,start:"10:00",end:"18:00"},{day:2,start:"14:00",end:"18:00"},{day:3,start:"08:30",end:"12:00"},{day:4,start:"08:30",end:"12:00"},{day:5,start:"08:30",end:"18:00"}], daysOff: [] };
+export const emptyPolicy: SchedulingPolicy = { firstVisitMinutes:90, cassinoDay:3, durationMinutes: 60, horizonDays: 30, minimumNoticeMinutes: 480, cancellationNoticeHours: 24, workingDays:[1,2,3,4,5], intervals: [{day:1,start:"10:00",end:"18:00"},{day:2,start:"14:00",end:"18:00"},{day:3,start:"08:30",end:"12:00"},{day:4,start:"08:30",end:"12:00"},{day:5,start:"08:30",end:"18:00"}], daysOff: [] };
+export function siteOn(date:string, policy:SchedulingPolicy) {
+  if (new Date(date).getUTCDay() !== policy.cassinoDay) return "pelotas";
+  // Datas civis em UTC. Uma folga não muda a semana das próximas visitas.
+  if (policy.cassinoAnchor && (Date.parse(date) - Date.parse(policy.cassinoAnchor)) % (14 * 86400000) !== 0) return "pelotas";
+  return "cassino";
+}
+
+export function visitInstructions(raw:unknown) {
+  const { firstVisitMinutes, durationMinutes, cassinoDay } = schedulingPolicySchema.safeParse(raw).data ?? emptyPolicy;
+  const weekday = ["domingo","segunda-feira","terça-feira","quarta-feira","quinta-feira","sexta-feira","sábado"][cassinoDay];
+  return "Regras atuais da agenda, prioritárias sobre durações antigas. A primeira consulta dura " + firstVisitMinutes +
+    " minutos e as demais " + durationMinutes + " minutos. Atendimentos presenciais em Pelotas ou Cassino (Rio Grande). No Cassino o atendimento é exclusivo nas datas da agenda, somente no dia da semana indicado (" +
+    weekday + "). Não informe a frequência nem presuma que toda semana tem atendimento. Consulte apenas os endereços atuais dos assuntos. Para marcar, pergunte a cidade desejada e se é primeira consulta quando faltarem. Nunca invente vagas.";
+}
+
 export function localDate(now: Date, zone: string) {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
   const p = Object.fromEntries(parts.map(v => [v.type, v.value])); return `${p.year}-${p.month}-${p.day}`;

@@ -17,7 +17,7 @@ function parseGoogleEvent(value: unknown): GoogleEvent {
   if (removed.success) return { ...removed.data, etag: removed.data.etag ?? "", start: {}, end: {} };
   return googleEventSchema.parse(value);
 }
-export type GoogleEventBody = { id?: string; summary: string; description: string; start: { dateTime: string; timeZone: string }; end: { dateTime: string; timeZone: string }; extendedProperties?: { private: Record<string, string> } };
+export type GoogleEventBody = { location?:string; id?: string; summary: string; description: string; start: { dateTime: string; timeZone: string }; end: { dateTime: string; timeZone: string }; extendedProperties?: { private: Record<string, string> } };
 export type GoogleEventPatch = Partial<Omit<GoogleEventBody, "id" | "extendedProperties">> & { transparency?: "transparent" | "opaque"; extendedProperties?: { private: Record<string, string | null> } };
 export type GoogleCalendarProvider = {
   exchange: (code: string, verifier: string, redirectUri: string) => Promise<{ refreshToken: string; email: string }>;

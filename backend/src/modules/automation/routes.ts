@@ -107,7 +107,7 @@ export async function registerAutomationRoutes(app: FastifyInstance, services: A
       knowledge: full.knowledge.filter(inService) };
     const messages = [...input.history.map(({ role, content }) => ({ role, content })), { role: "user" as const, content: input.text }];
     try {
-      const answer = await respond(snapshot, messages, "openai", provider);
+      const answer = await respond(snapshot, messages, "openai", provider, (await database.automationSettings.findUnique({where:{id:"clinic"}}))?.policy);
       if(await optedOut(database,key)||await suspended(database))return {action:"ignore"};
       if (answer.handoff) {
         const opened = await openHandoff(database, { from: input.from, name: input.name, reason: answer.handoff.reason, text:input.text }, env.APP_ORIGIN);

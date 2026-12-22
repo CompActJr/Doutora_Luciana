@@ -5,7 +5,7 @@ import { Plus, X } from "lucide-react";
 import { Field } from "@/components/app/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatPhone, parsePhone, samePhone } from "@/lib/handoffs";
+import { formatPhone, maskPhone, parsePhone, samePhone } from "@/lib/handoffs";
 
 export function NumberList({ label, hint, empty, max, numbers, disabled, onChange }: {
   label: string; hint: ReactNode; empty: string; max: number; numbers: string[]; disabled?: boolean; onChange: (numbers: string[]) => void;
@@ -22,8 +22,8 @@ export function NumberList({ label, hint, empty, max, numbers, disabled, onChang
   return <div className="grid gap-3">
     <Field label={label} hint={hint} error={error || undefined}>
       {props => <div className="flex gap-2">
-        <Input {...props} type="tel" inputMode="tel" autoComplete="off" maxLength={30} placeholder="(11) 98765-4321" disabled={disabled} value={draft}
-          onChange={event => { setDraft(event.target.value); setError(""); }}
+        <Input {...props} type="tel" inputMode="tel" autoComplete="off" placeholder="(11) 98765-4321" disabled={disabled} value={draft}
+          onChange={event => { setDraft(maskPhone(event.target.value)); setError(""); }}
           onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); add(); } }} />
         <Button variant="secondary" className="min-h-12" aria-label={`Adicionar em ${label}`} disabled={disabled || !draft.trim()} onClick={add}><Plus />Adicionar</Button>
       </div>}

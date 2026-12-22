@@ -17,6 +17,23 @@ export function formatPhone(phone: string) {
   return local ? `(${local[1]}) ${local[2]}-${local[3]}` : `+${phone}`;
 }
 
+/**
+ * Máscara enquanto digita: (11) 98765-4321 ou (11) 3456-7890. Começando com +,
+ * vira número internacional (+ e até 15 dígitos). Colar 5511987654321 tira o 55.
+ */
+export function maskPhone(value: string) {
+  let digits = value.replace(/\D/g, "");
+  if (value.trim().startsWith("+")) return `+${digits.slice(0, 15)}`;
+  if (digits.length > 11 && digits.startsWith("55")) digits = digits.slice(2);
+  digits = digits.slice(0, 11);
+  if (!digits) return "";
+  if (digits.length <= 2) return `(${digits}`;
+  const ddd = digits.slice(0, 2), rest = digits.slice(2);
+  if (rest.length <= 4) return `(${ddd}) ${rest}`;
+  const split = rest.length === 9 ? 5 : 4;
+  return `(${ddd}) ${rest.slice(0, split)}-${rest.slice(split)}`;
+}
+
 /** Aceita "(11) 98765-4321" ou número com +DDI. Mesma regra da API. */
 export function parsePhone(value: string) {
   const digits = value.replace(/\D/g, "");

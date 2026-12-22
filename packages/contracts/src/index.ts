@@ -89,7 +89,7 @@ export type WhatsappStatusResponse = { mode?: "off" | "test" | "all" | "paused";
 /** QR Code em PNG (data URL) para ler no celular; nulo enquanto a Evolution prepara o código. */
 export type WhatsappPairingResponse = { state: "connected" | "waiting"; qrCode: string | null };
 /** Configuração de aviso e retomada, sem dados dos pacientes. */
-export type HandoffsResponse = { resumeHours: number; pauseEnabled: boolean; alertPhone: string | null };
+export type HandoffsResponse = { resumeMinutes: number; pauseEnabled: boolean; alertPhone: string | null };
 /** Resposta ao n8n: alert é o aviso para o número da doutora; handoff encerra o histórico curto. */
 export type WhatsappAlert = { id: string; number: string; text: string };
 export type WhatsappReplyResponse = { action: "ignore"; alert?: WhatsappAlert } | { action: "reply"; text: string; versionId: string | null; handoff?: true; alert?: WhatsappAlert };

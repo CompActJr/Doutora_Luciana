@@ -25,8 +25,8 @@ export function WhatsappConnection({ connection, onChanged }: { connection?: Wha
   }
   return <>
     {connected
-      ? <Button variant="outline" className="mt-5 w-full" onClick={() => setOpen("disconnect")}>Desconectar ou trocar número</Button>
-      : <Button className="mt-5 w-full" disabled={!connection?.provider} onClick={() => setOpen("connect")}><QrCode />Conectar com QR Code</Button>}
+      ? <Button variant="outline" className="w-full" onClick={() => setOpen("disconnect")}>Desconectar ou trocar número</Button>
+      : <Button className="w-full" disabled={!connection?.provider} onClick={() => setOpen("connect")}><QrCode />Conectar com QR Code</Button>}
     {notice && <p role="status" className="mt-2 text-sm text-success-700">{notice}</p>}
     <Dialog open={open === "connect"} onOpenChange={next => { if (!next) { setOpen(null); onChanged(); } }}>
       <DialogContent><Pairing onConnected={() => { setOpen(null); setNotice("WhatsApp conectado."); onChanged(); }} /></DialogContent>

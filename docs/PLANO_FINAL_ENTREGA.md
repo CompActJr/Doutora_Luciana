@@ -1,5 +1,23 @@
 # Plano final: o que falta fazer, testar e entregar
 
+## Frequência do Cassino em 22/12/2026
+
+A versão `ciclo-221226-01`, baseada em `minutos-20261222-165419`, substitui a regra semanal fixa descrita abaixo. API e painel saudáveis nos cinco acessos. Em Integrações → Agenda e horários, a frequência pode ser semanal ou quinzenal. A data de referência precisa coincidir com o dia escolhido. Sem `cassinoAnchor`, a regra segue semanal. Com referência, o ciclo usa intervalos de 14 dias, sem deslocamento por folgas. Antes de reverter a API, salvar a frequência semanal nas contas com referência para manter compatibilidade com a validação anterior.
+
+Na conta principal, o Chrome salvou semanas alternadas com referência em 23/12/2026. Persistência conferida em 1440 e 390 px. Com IA real, 30/12 recebeu proposta no Cassino na frequência semanal. Após a troca, a mesma data ficou disponível em Pelotas e bloqueada no Cassino. Em 06/01 ocorreu o inverso. A IA perguntou a cidade e ofereceu 23/12 às 10h no Cassino informando somente o dia da semana e a vaga. Nenhuma reserva foi confirmada. Testes locais aprovados (55 unitários e 53 de integração), tipagem e lint do componente aprovados.
+
+## Pelotas e Cassino em 22/12/2026
+
+Build `locais-221226-01` publicado nos cinco acessos de HML com as dez instâncias de API e frontend saudáveis. Na conta principal, atualizados quatro assuntos e as instruções de agendamento (revisão 9). Preservados os textos dos testadores e a orientação específica de encaminhar avaliação de ATM.
+
+Em Integrações → Agenda e horários, a primeira consulta usa 90 minutos por padrão. Toda quarta-feira é exclusiva do Cassino. O dia da semana é editável. As demais datas com expediente são de Pelotas. Essas regras valem para a assistente. Eventos manuais e antigos sem cidade exigem conferência da titular, especialmente se ela mudar o dia da semana. A remarcação preserva a duração original.
+
+Passaram 54 testes unitários e 53 de integração. No simulador de HML, conferidos endereços, pergunta de cidade, bloqueio de Pelotas em 30/12, oferta no Cassino em 23/12 e propostas de 90 minutos no Cassino e 60 em Pelotas. Sem gravar eventos. O aviso de reserva ou remarcação no Cassino foi validado com serviço fictício. Falta cadastrar o número em Avisos para você e testar a entrega pelo WhatsApp. Sem destinatário a confirmação automática no Cassino pelo WhatsApp é bloqueada. O simulador não dispara avisos.
+
+## Card da OpenAI em homologação em 22/12/2026
+
+Publicado o frontend `card-1797967876868` nos cinco acessos de homologação. Em Integrações, o domínio de homologação oculta Tokens e Chamadas. O gasto mensal, o saldo, o modelo e o link de créditos foram preservados. Tipagem e lint dos componentes aprovados. No Chrome autenticado da conta principal, verificadas a presença antes e a ausência depois dos contadores em 1440 e 390 px. Sem alteração da API ou do banco.
+
 ## Integrações reorganizada em 19/12/2026
 
 Versão `integracoes-20261219-155830` publicada em homologação nos acessos principal, Gustavo, Letícia, Jonas e Luciana. Sem migration. Reversão pelas imagens `before-integracoes-20261219-155830` de API e frontend.

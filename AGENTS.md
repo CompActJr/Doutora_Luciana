@@ -7,6 +7,7 @@ A pedido do usuário, a tela tem três blocos: **Quem a assistente atende**, **A
 - Números de teste são cadastrados no painel (`policy.testNumbers`, até 20, sem migration). A lista salva, mesmo vazia, substitui `WHATSAPP_TEST_ALLOWED_NUMBERS`, que só vale até o primeiro salvamento. O número pessoal dos avisos nunca recebe respostas.
 - O WhatsApp conecta e desconecta pelo painel: `POST /api/v1/whatsapp/connect` devolve o QR Code em curso e `POST /api/v1/whatsapp/disconnect` encerra a sessão. A instância e o webhook continuam sendo criados na implantação e são preservados. Nunca devolver código bruto, chave ou URL da Evolution. Ambientes sem Evolution mostram o botão desabilitado.
 - Reverter a API para versão anterior depois de salvar números exige remover `testNumbers` da política, pois a versão antiga rejeita o campo e para de responder.
+- 22/12/2026: o prazo de retomada da pausa passou a ser em minutos (`handoff_settings.minutes`, 1 a 43.200, migration aditiva `20261222000100_handoff_resume_minutes`; API `PUT /handoffs/resume {minutes}` e `resumeMinutes`). `hours` é legado, gravado arredondado para cima só para permitir rollback. Contatos ignorados só aparecem em “Todos”, e todo campo de telefone usa `maskPhone`.
 
 ## Agenda e atendimento em 17/12/2026
 

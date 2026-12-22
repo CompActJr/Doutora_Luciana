@@ -22,7 +22,7 @@ export async function pauseEnabled(database: Pick<Database, "handoffSettings">) 
 
 async function resumeTime(database: Database, at: Date) {
   const config = await database.handoffSettings.findUnique({ where: { id: "clinic" } });
-  return new Date(at.getTime() + (config?.hours ?? 24) * 3_600_000);
+  return new Date(at.getTime() + (config?.minutes ?? 1440) * 60_000);
 }
 
 // O nome de exibição vem de terceiros. Aceitar somente nomes simples no aviso.

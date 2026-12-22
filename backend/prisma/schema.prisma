@@ -259,7 +259,9 @@ model AiRequestWindow {
 
 model HandoffSettings {
   id String @id @default("clinic")
+  // Legado: a API grava ceil(minutes/60) só para permitir voltar a versão anterior.
   hours Int @default(24)
+  minutes Int @default(1440)
   // Desligado: encaminhar avisa a doutora, mas a assistente continua respondendo.
   pauseEnabled Boolean @default(true)
 

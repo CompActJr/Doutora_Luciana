@@ -139,7 +139,7 @@ const toPrompt = ({ title, kind, questions, text, variations }: ReturnType<typeo
   como_usar: usageLabels[kind], texto: text, ...(variations.length ? { outras_formas_de_dizer: variations } : {}),
 });
 
-export async function respond(snapshot: ContentSnapshot, messages: SimulationMessage[], mode: "demo" | "openai", provider?: AiProvider): Promise<SimulationMessage> {
+export async function respond(snapshot: ContentSnapshot, messages: SimulationMessage[], mode: "demo" | "openai", provider?: AiProvider, policy?: unknown): Promise<SimulationMessage> {
   const refusal=guardMessage(messages.at(-1)?.content ?? "");
   if (refusal) return {role:"assistant",content:refusal,sources:[]};
   const selected = selectContent(snapshot, messages);
@@ -156,7 +156,7 @@ export async function respond(snapshot: ContentSnapshot, messages: SimulationMes
   const continuing = messages.some(m => m.role === "assistant");
   const raw = await provider.generate({ reply: true,
     // Configuração e regras vêm da titular, nunca da mensagem do paciente.
-    instructions: buildInstructions(settings, (snapshot.behaviorRules ?? []).filter((rule) => rule.isActive), continuing),
+    instructions: buildInstructions(settings, (snapshot.behaviorRules ?? []).filter((rule) => rule.isActive), continuing, policy),
     input: JSON.stringify({ canal: "whatsapp", assuntos: contentForAi(snapshot, messages, selected).map(toPrompt), conversa: safeConversation(messages) }),
   });
   const { mensagem, passar_para_doutora, situacao, termo_duvidoso } = readReply(raw);

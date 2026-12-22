@@ -46,8 +46,9 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     calendar:async(token:string,id:string)=>id==="other@example.invalid"?{...fixture.choice,id}:fixture.provider.calendar(token,id),
     events:async(token:string,id:string,start:string,end:string)=>{usedCalendars.push(id);return fixture.provider.events(token,id,start,end);}};
   const scheduler=createScheduling(database,env,google),key=whatsappOwner(settings.identitySecret,"5511987654321"),other=whatsappOwner(settings.identitySecret,"5511987654322");
-  const date=datePlus(localDate(new Date(),fixture.choice.timeZone),3),start=date+"T09:00",later=date+"T11:00";
-  const decision={action:"book" as const,date:"",start,eventId:"",name:"Paciente fictício"};
+  const candidate=datePlus(localDate(new Date(),fixture.choice.timeZone),3);
+  const date=datePlus(candidate,(5-new Date(candidate).getUTCDay()+7)%7),start=date+"T09:00",later=date+"T11:00";
+  const decision={site:"pelotas" as const,firstVisit:false,action:"book" as const,date:"",start,eventId:"",name:"Paciente fictício"};
   let eventId="";
   let proposal=await scheduler.prepare(decision,key,"job-book");
   const snapshot:ContentSnapshot={schemaVersion:1,responses:[],knowledge:[],assistant:{id:"clinic",displayName:"Assistente",introduction:"Sou a assistente virtual.",tone:"Curto",boundaries:"Não diagnosticar",handoffTriggers:[],handoffMessage:"Vou deixar sua mensagem para a doutora.",schedulingInstructions:"Atendimento pelo painel.",revision:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()},behaviorRules:[]};
@@ -222,6 +223,50 @@ test("automação completa: agenda do painel, confirmação, isolamento, concorr
     assert.match((await runtime.process(hold.id!)).text!,/exatamente/);
     assert.equal(fixture.controls.inserted,before);
     const yes=await queue("poder se ss","yes-book",from);assert.match((await runtime.process(yes.id!)).text!,/agendada/);assert.equal(fixture.controls.inserted,before+1);await runtime.process(yes.id!);assert.equal(fixture.controls.inserted,before+1);
+  });
+  await t.test("Cassino toda quarta, primeira consulta e aviso após confirmação",async()=>{
+    const wed=datePlus(date,5), from="5511987654123";
+    assert.match((await scheduler.prepare({...decision,site:null},key,"city")).text,/cidade/);
+    assert.match((await scheduler.prepare({...decision,firstVisit:null},key,"type")).text,/paciente/);
+    for(const day of [wed,datePlus(wed,7)]) {
+      const blocked=await scheduler.prepare({...decision,start:day+"T09:00"},key,"blocked");
+      assert.equal(blocked.pending,undefined);
+      assert.match(blocked.text,/só no Cassino/);
+    }
+    const cycle={...policy,cassinoAnchor:wed};
+    await database.automationSettings.update({where:{id:"clinic"},data:{policy:cycle}});
+    try {
+      const request={...decision,site:"cassino" as const,firstVisit:true,start:"",date:wed};
+      const slots=await scheduler.prepare(request,key,"available");
+      assert.match(slots.text,/somente às quartas-feiras/);
+      assert.doesNotMatch(slots.text,/quinzenal|alternada|15 em 15/i);
+      const off=datePlus(wed,7);
+      assert.equal((await scheduler.prepare({...request,date:off,start:off+"T09:00"},key,"off")).pending,undefined);
+      assert.ok((await scheduler.prepare({...decision,start:off+"T09:00"},key,"other")).pending);
+    } finally {
+      await database.automationSettings.update({where:{id:"clinic"},data:{policy}});
+    }
+    const visit={...decision,site:"cassino" as const,firstVisit:true,start:wed+"T09:00"};
+    assert.equal((await scheduler.prepare({...visit,start},key,"wrong")).pending,undefined);
+    await database.handoffAlert.create({data:{phone:"5521912345678"}});
+    try{
+      nextDecision=visit;
+      const ask=await queue("Primeira consulta no Cassino",randomUUID(),from);
+      const proposed=await runtime.process(ask.id!);
+      assert.match(proposed.text!,/90 minutos, no Cassino/);
+      assert.equal(proposed.alert,undefined);
+      const yes=await queue("sim",randomUUID(),from), result=await runtime.process(yes.id!);
+      assert.match(result.text!,/agendada/);
+      assert.equal(result.alert?.number,"5521912345678");
+      assert.match(result.alert!.text,/Cassino.*90 min/);
+      assert.doesNotMatch(result.alert!.text,/Paciente fictício/);
+      const event=[...fixture.records.values()].find(e=>e.extendedProperties?.private?.draSite==="cassino")!;
+      assert.equal(Date.parse(event.end.dateTime!)-Date.parse(event.start.dateTime!),90*60000);
+      fixture.records.delete(event.id);
+    } finally {
+      await database.handoffAlert.deleteMany();
+      nextDecision={action:"none",date:"",start:"",eventId:"",name:""};
+    }
   });
   await t.test("HML-04 e HML-06 encaminham antes da classificação e da agenda",async()=>{
     const before=calls, queries=usedCalendars.length;

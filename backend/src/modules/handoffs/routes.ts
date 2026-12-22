@@ -14,19 +14,19 @@ export async function registerHandoffRoutes(app: FastifyInstance, { database, cu
       database.handoffSettings.findUnique({ where: { id: "clinic" } }),
       database.handoffAlert.findUnique({ where: { id: "clinic" } }),
     ]);
-    return { alertPhone: alert?.phone ?? null, resumeHours: settings?.hours ?? 24, pauseEnabled: settings?.pauseEnabled ?? true };
+    return { alertPhone: alert?.phone ?? null, resumeMinutes: settings?.minutes ?? 1440, pauseEnabled: settings?.pauseEnabled ?? true };
   });
   app.put("/api/v1/handoffs/resume", async (request) => {
     await currentUser(request);
-    const { hours } = parseContent(z.strictObject({ hours: z.number().int().min(1).max(720) }), request.body);
+    const { minutes } = parseContent(z.strictObject({ minutes: z.number().int().min(1).max(43_200) }), request.body);
     await database.$transaction(async tx => {
-      await tx.handoffSettings.update({ where: { id: "clinic" }, data: { hours } });
+      await tx.handoffSettings.upsert({ where: { id: "clinic" }, create: { minutes, hours: Math.ceil(minutes / 60) }, update: { minutes, hours: Math.ceil(minutes / 60) } });
       // Recalcular a partir da última interação sem reabrir pausas já encerradas.
       await tx.$executeRaw`UPDATE "whatsapp_handoff"
-        SET "resumeAt" = COALESCE("lastMessageAt", "createdAt") + ${hours} * INTERVAL '1 hour'
+        SET "resumeAt" = COALESCE("lastMessageAt", "createdAt") + ${minutes} * INTERVAL '1 minute'
         WHERE "reason" <> ${manual} AND "resumeAt" > CURRENT_TIMESTAMP`;
     });
-    return { resumeHours: hours };
+    return { resumeMinutes: minutes };
   });
   app.put("/api/v1/handoffs/pause", async (request) => {
     await currentUser(request);
